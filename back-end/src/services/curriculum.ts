@@ -236,6 +236,17 @@ export async function getPromptFilesIndex(env: Env): Promise<PromptFilesIndex> {
     return indexCache.data;
   }
 
+  // Shared catalog cache survives isolate eviction; R2 remains authoritative.
+  const cacheKey = 'curriculum:catalog:v2';
+  try {
+    const shared = await env.AI_CACHE.get<PromptFilesIndex>(cacheKey, 'json');
+    if (shared?.version === 2 && Array.isArray(shared.files) && shared.files.length &&
+        Date.now() - Date.parse(shared.updatedAt) < CACHE_TTL_MS) {
+      indexCache = { data: shared, expiresAt: Date.parse(shared.updatedAt) + CACHE_TTL_MS };
+      return shared;
+    }
+  } catch { /* KV unavailable: discover directly from R2. */ }
+
   const keys = await listBucketKeys(env);
   const grouped = new Map<
     string,
@@ -309,6 +320,9 @@ export async function getPromptFilesIndex(env: Env): Promise<PromptFilesIndex> {
     files,
   };
   indexCache = { data: parsed, expiresAt: now + CACHE_TTL_MS };
+  try {
+    await env.AI_CACHE.put(cacheKey, JSON.stringify(parsed), { expirationTtl: Math.ceil(CACHE_TTL_MS / 1000) });
+  } catch { /* Cache failure must not prevent curriculum access. */ }
   return parsed;
 }
 
