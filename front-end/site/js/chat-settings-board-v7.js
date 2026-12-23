@@ -1503,6 +1503,7 @@
     if (!cue) {
       setNarrationState(fallbackReason || (narrationHasSpeech ? 'done' : 'idle'));
       startWritingFollowLoop();
+      drainBoardQuestions();
       return;
     }
     var entry = writing[cue.entry];
@@ -2113,16 +2114,26 @@
 
   var wbSendStatus = document.getElementById('wbSendStatus');
   var followUp = null;
+  var boardQuestions = [];
+  var boardQueueBlocked = false;
+  function drainBoardQuestions() {
+    if (!boardQuestions.length || boardQueueBlocked || followUp || sheet.hidden || wbPaused || boardIsWriting() || narrationAudioToken || narrationUtterance || cueClock) return;
+    var next = boardQuestions[0];
+    if (next.token !== boardSessionToken) { boardQuestions = []; return; }
+    sendBoardQuestion(next);
+  }
   function paintFollowUp(state) {
-    wbSendStatus.hidden = !state;
+    wbSendStatus.hidden = !state && !boardQuestions.length;
     wbSendStatus.dataset.state = state === 'loading' || state === 'slow' ? 'pending' : (state ? 'error' : '');
-    wbSendStatus.textContent = state ? pick(boardStartMessages[state]) : '';
+    wbSendStatus.textContent = state ? pick(boardStartMessages[state]) : (boardQuestions.length ? narrationCopy('أسئلة بالانتظار: ', 'Questions queued: ', 'Wartende Fragen: ') + boardQuestions.length : '');
     sheet.classList.toggle('is-awaiting-answer', !!followUp);
     wbChatInput.readOnly = Boolean(followUp);
     paintBoardAttachment();
     wbMicBtn.disabled = Boolean(followUp);
   }
   function resetFollowUp() {
+    boardQuestions = [];
+    boardQueueBlocked = false;
     if (followUp) {
       var pending = followUp;
       followUp = null;
@@ -2139,6 +2150,16 @@
     var question = text || (attachment.imageDataUrl
       ? narrationCopy('اشرح لي ما في هذه الصورة.', 'Explain what is in this image.', 'Erkläre mir den Inhalt dieses Bildes.')
       : narrationCopy('اشرح لي محتوى هذا الملف.', 'Explain the contents of this file.', 'Erkläre mir den Inhalt dieser Datei.'));
+    if (boardQuestions.length >= 5) { showToast(narrationCopy('قائمة الانتظار ممتلئة.', 'Question queue is full.', 'Warteschlange ist voll.')); return; }
+    boardQuestions.push({ question: question, attachment: attachment, token: boardSessionToken });
+    wbChatInput.value = '';
+    clearBoardAttachment();
+    boardQueueBlocked = false;
+    paintFollowUp(null);
+    drainBoardQuestions();
+  }
+  function sendBoardQuestion(item) {
+    var question = item.question, attachment = item.attachment;
     var controller = new AbortController();
     var pending = { controller: controller, token: boardSessionToken };
     followUp = pending;
@@ -2150,6 +2171,7 @@
       followUp = null;
       clearTimeout(pending.slow);
       controller.abort();
+      boardQueueBlocked = true;
       paintFollowUp('timeout');
     }, 90000);
     dispatchAiChat(question, {
@@ -2165,9 +2187,9 @@
         followUp = null;
         clearTimeout(pending.slow);
         clearTimeout(pending.deadline);
-        if (ok && wbChatInput.value.trim() === text) { wbChatInput.value = ''; }
-        if (ok && attachment === boardAttachment) { clearBoardAttachment(); }
+        if (ok) { boardQuestions.shift(); } else { boardQueueBlocked = true; }
         paintFollowUp(ok ? null : (res && res.data && res.data.signIn ? 'auth' : 'error'));
+        if (ok) drainBoardQuestions();
       }
     });
   }
