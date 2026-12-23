@@ -210,7 +210,7 @@
         label(svg, p[0], 162, labels[i], '', 14);
       });
     }
-    if (svg) svg.classList.add('ink-figure-svg');
+    if (svg) { if (!svg.parentNode) figure.appendChild(svg); svg.classList.add('ink-figure-svg'); }
     var desc = [title].concat(labels, values.map(clean)).filter(Boolean).join('، ');
     if (desc) {
       figure.setAttribute('role', 'img');
@@ -317,7 +317,7 @@
     left: '', right: '', quad: ' ', qquad: '  ', ',': ' ', ';': ' ',
     to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐',
     leftrightarrow: '↔', in: '∈', notin: '∉', subset: '⊂', cup: '∪', cap: '∩',
-    forall: '∀', exists: '∃', sum: 'Σ', prod: 'Π', int: '∫', partial: '∂',
+    forall: '∀', exists: '∃', sum: '∑', prod: '∏', int: '∫', partial: '∂',
     nabla: '∇', propto: '∝', sim: '∼', cong: '≅', dots: '…', ldots: '…', cdots: '⋯',
     Delta: 'Δ', Omega: 'Ω', Sigma: 'Σ', Theta: 'Θ', Pi: 'Π', Phi: 'Φ',
     Lambda: 'Λ', Mu: 'Μ', epsilon: 'ε', zeta: 'ζ', eta: 'η', iota: 'ι', kappa: 'κ',
@@ -328,11 +328,12 @@
   function readMathGroup(text, pos) {
     var i = pos;
     while (i < text.length && /\s/.test(text[i])) i++;
-    if (text[i] !== '{') return null;
+    var open = text[i], close = open === '{' ? '}' : open === '(' ? ')' : null;
+    if (!close) return null;
     var depth = 0, start = i + 1;
     for (; i < text.length; i++) {
-      if (text[i] === '{') depth++;
-      else if (text[i] === '}') {
+      if (text[i] === open) depth++;
+      else if (text[i] === close) {
         depth--;
         if (!depth) return { text: text.slice(start, i), next: i + 1 };
       }
@@ -349,7 +350,7 @@
     } else if (/[A-Za-z]/.test(text[i])) {
       j = i + 1;
     } else if (/[\u0620-\u064A]/.test(text[i])) {
-      while (j < text.length && !/[\s^_{}]/.test(text[j])) j++;
+      j = i + 1;
     } else {
       j = i + 1;
     }
@@ -457,9 +458,8 @@
               i += m[0].length;
               continue;
             } else {
-              /* Unknown command: drop the name, keep the content (no braces). */
-              var unknownGroup = readMathGroup(line, i + m[0].length);
-              if (unknownGroup) { buf += unknownGroup.text; i = unknownGroup.next; continue; }
+              /* Preserve unsupported notation rather than silently changing meaning. */
+              buf += m[0];
               i += m[0].length;
               continue;
             }
@@ -535,7 +535,7 @@
     while (walker.nextNode()) nodes.push(walker.currentNode);
     nodes.forEach(function (node) {
       var t = node.nodeValue || '';
-      if (!/[\\^_]/.test(t) || !node.parentNode) return;
+      if (!(/[\\^_√]/.test(t) || /\b(?:sqrt|cbrt)\s*\(/i.test(t)) || !node.parentNode) return;
       if (node.parentNode.closest && node.parentNode.closest('svg, .ink-math-line')) return;
       var span = document.createElement('span');
       appendMath(span, t);
@@ -558,7 +558,7 @@
       if (!content && text) {
         type = 'text';
         content = beat(html('p', 'ink-copy'), 'write', Math.min(12, 2 + text.length / 38));
-        if (/[\\^_]|√/.test(text)) appendMath(content, text);
+        if (/[\\^_√]/.test(text) || /\b(?:sqrt|cbrt)\s*\(/i.test(text)) appendMath(content, text);
         else appendDirectedText(content, text);
       }
       if (!content) return;
