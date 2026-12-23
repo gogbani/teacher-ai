@@ -14,7 +14,7 @@ import type { Env } from '../types';
 import { callGemini, type AiCompletionResult } from './gemini';
 
 /** Bump when the prompt/response shape changes so old entries stop matching. */
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const KV_TTL_SECONDS = 60 * 60 * 24 * 30;
 /** Tiny prompts are cheap; caching them adds noise. */
 const MIN_CACHEABLE_CHARS = 200;
@@ -65,9 +65,10 @@ async function sha256Hex(input: string): Promise<string> {
 }
 
 /** Stable hash of everything that can change the model output. */
-export async function buildAiCacheKey(env: Env, request: AiCacheRequest): Promise<string> {
+export async function buildAiCacheKey(env: Env, request: AiCacheRequest, accountId?: string | null): Promise<string> {
   const canonical = JSON.stringify({
     v: CACHE_VERSION,
+    accountId: accountId || null,
     model: env.GEMINI_MODEL || '',
     systemPrompt: request.systemPrompt,
     userTextPrompt: request.userTextPrompt,
@@ -243,7 +244,7 @@ export async function callGeminiCached(
     return { ...result, cached: false };
   }
 
-  const cacheKey = await buildAiCacheKey(env, params);
+  const cacheKey = await buildAiCacheKey(env, params, context.accountId);
   const cached = await readCachedCompletion(env, cacheKey);
   if (cached) {
     /* Replay the whole answer as one chunk; the chat SSE handler parses it fine. */
@@ -261,7 +262,9 @@ export async function callGeminiCached(
 
   const task = (async (): Promise<CachedAiCompletion> => {
     const result = await callGemini(env, params);
-    await saveAiCompletion(env, {
+    let valid = false;
+    try { const parsed = JSON.parse(result.content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); valid = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed); } catch { /* never cache incomplete JSON */ }
+    if (valid) await saveAiCompletion(env, {
       cacheKey,
       request: params,
       result,
