@@ -119,3 +119,10 @@ html[dir='rtl'] [data-ink='write']{clip-path:inset(-5px -8px -5px calc((1 - var(
 .ink-equation-copy::-webkit-scrollbar{display:block;height:5px}
 .ink-equation-copy > .ink-math-line{width:max-content;min-width:100%;margin-inline:0}
 [data-ink='write'][style*="--ink-p: 1;"]{clip-path:none}
+
+/* Text must never be spatially cropped by the ink reveal mask. Preserve timed reveal through opacity. */
+#sheet :is(.ink-copy,.ink-heading,.ink-equation-copy,.ink-cell-copy)[data-ink="write"]{clip-path:none!important;opacity:clamp(0,var(--ink-p,1),1)}
+#sheet :is(.ink-copy,.ink-heading){min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible}
+#sheet .ink-copy .ink-dir-run{white-space:pre-wrap;overflow-wrap:anywhere}
+#sheet .ink-copy .ink-math-line{white-space:normal;unicode-bidi:isolate}
+#sheet .wb-export [data-ink="write"]{clip-path:none!important;opacity:1!important}
