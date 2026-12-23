@@ -437,10 +437,31 @@
           return;
         } catch (_) { target.replaceChildren(); }
       }
+      // Mixed Arabic prose is not a KaTeX expression. Preserve prose and render
+      // contiguous mathematical fragments independently, with bidi isolation.
+      if (/[\u0600-\u06ff]/.test(line) && /\\[A-Za-z]+/.test(line)) {
+        target.dir = 'rtl';
+        var fragments = line.split(/([\u0600-\u06ff]+(?:[ \t]+[\u0600-\u06ff]+)*)/g);
+        fragments.forEach(function (fragment) {
+          if (!fragment) return;
+          if (/[\u0600-\u06ff]/.test(fragment) || !/\\[A-Za-z]+/.test(fragment)) {
+            target.appendChild(document.createTextNode(fragment));
+          } else {
+            var isolated = html('bdi', 'ink-math-line');
+            isolated.dir = 'ltr';
+            isolated.style.unicodeBidi = 'isolate';
+            target.appendChild(isolated);
+            appendMath(isolated, fragment.trim());
+          }
+        });
+        return;
+      }
       // Never approximate an unsupported TeX expression by dropping its commands.
       if (/\\[A-Za-z]+/.test(line)) {
-        target.textContent = 'تعذر عرض المعادلة — أعد طلبها بصيغة رياضية واضحة.';
-        target.dir = 'rtl';
+        target.textContent = line;
+        target.dir = 'ltr';
+        target.style.whiteSpace = 'pre-wrap';
+        target.style.overflowWrap = 'anywhere';
         return;
       }
       var buf = '';
