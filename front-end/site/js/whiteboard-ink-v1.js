@@ -407,7 +407,31 @@
     });
   }
   function appendMath(host, text) {
-    var lines = String(text || '').replace(/\$/g, '').split(/\n+/);
+    var source = String(text || '');
+    var parts = source.split(/(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$)/g);
+    if (parts.length > 1) {
+      parts.forEach(function (part, index) {
+        if (!part) return;
+        if (index % 2 === 0) {
+          if (/[\\^_√]/.test(part)) appendMath(host, part);
+          else host.appendChild(document.createTextNode(part));
+          return;
+        }
+        var expression = part.replace(/^\$\$|\$\$|^\$|\$|^\\[([]|\\[)\]]$/g, '');
+        var math = html('span', 'ink-math-line');
+        math.dir = 'ltr';
+        host.appendChild(math);
+        if (window.katex && typeof window.katex.render === 'function') {
+          try {
+            window.katex.render(expression, math, {throwOnError:true, trust:false, maxExpand:100, maxSize:10});
+            return;
+          } catch (_) { math.replaceChildren(); }
+        }
+        appendMath(math, expression);
+      });
+      return;
+    }
+    var lines = source.split(/\n+/);
     lines.forEach(function (line, li) {
       line = line.replace(/^\s*\\\(([\s\S]*)\\\)\s*$/, '$1').replace(/^\s*\\\[([\s\S]*)\\\]\s*$/, '$1');
       var target = html('span', 'ink-math-line');
@@ -426,6 +450,12 @@
           });
           return;
         } catch (_) { target.replaceChildren(); }
+      }
+      // Never approximate an unsupported TeX expression by dropping its commands.
+      if (/\\[A-Za-z]+/.test(line)) {
+        target.textContent = 'تعذر عرض المعادلة — أعد طلبها بصيغة رياضية واضحة.';
+        target.dir = 'rtl';
+        return;
       }
       var buf = '';
       function flush() {
@@ -550,7 +580,7 @@
     while (walker.nextNode()) nodes.push(walker.currentNode);
     nodes.forEach(function (node) {
       var t = node.nodeValue || '';
-      if (!(/[\\^_√]/.test(t) || /\b(?:sqrt|cbrt)\s*\(/i.test(t)) || !node.parentNode) return;
+      if (!(/[\\^_√$]/.test(t) || /\b(?:sqrt|cbrt)\s*\(/i.test(t)) || !node.parentNode) return;
       if (node.parentNode.closest && node.parentNode.closest('svg, .ink-math-line, .katex')) return;
       var span = document.createElement('span');
       appendMath(span, t);
