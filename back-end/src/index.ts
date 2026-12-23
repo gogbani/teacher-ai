@@ -37,8 +37,6 @@ import {
   loadSubjectBundle,
   r2KeyBelongsToLock,
   resolveSubjectEntry,
-  retrieveRelevantLessons,
-  toMatchedSources,
 } from './services/curriculum';
 import {
   addMessage,
@@ -63,13 +61,15 @@ import {
   upsertStudent,
   verifyDbBinding,
 } from './services/db';
+import { QualityError } from './services/quality';
+import { learningPlan, teachingPlan, understand } from './services/learning';
+import { lessonSources } from './services/lessonSources';
 import { callGeminiCached, purgeAccountArchive } from './services/aiCache';
 import { callGeminiTts, routeModelsForQuestion } from './services/gemini';
 import { getOrGenerateIllustration } from './services/illustration';
 import {
   buildOptimizedTutorPrompt,
   buildPracticePrompt,
-  hasStrongCurriculumCoverage,
   normalizeTutorMode,
   parsePracticeModelOutput,
   parseTutorModelOutput,
@@ -79,7 +79,6 @@ import {
 import {
   clientWantsStream,
   createSseResponse,
-  extractPartialJsonString,
   type SseSend,
 } from './services/sse';
 import {
@@ -100,7 +99,7 @@ import {
   throttleState,
 } from './services/rateLimit';
 import { inferSubjectCategory, normalizeText, expandStudentQuery } from './utils/arabic';
-import { buildRerankedEvidence, evidenceConfidence } from './services/hybrid';
+import { buildRerankedEvidence } from './services/hybrid';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -319,6 +318,7 @@ app.get('/api/health', async (c) => {
 
   return c.json({
     ok: dbOk && binding.ok && r2Ok,
+    tutorVersion: 'verified-lesson-v3',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -462,10 +462,12 @@ app.post('/api/tts', async (c) => {
 
   const gender = String(body.gender || '').toLowerCase() === 'male' ? 'male' : 'female';
   const voice = c.env.GEMINI_TTS_VOICE || (gender === 'male' ? 'Puck' : 'Kore');
-  const language = c.env.GEMINI_TTS_LANGUAGE || 'ar-IQ';
+  const requestedLanguage = String(body.lang || '').toLowerCase().split('-')[0];
+  const language = requestedLanguage === 'en' ? 'en-US' : requestedLanguage === 'de' ? 'de-DE'
+    : requestedLanguage === 'ar' ? 'ar-IQ' : c.env.GEMINI_TTS_LANGUAGE || 'ar-IQ';
   /* TTS quota is tiny (free tier ~10 calls/day), so identical narration
      segments are served from KV forever-ish and never hit Gemini twice. */
-  const cacheKey = `tts:v2:${await sha256Hex(`${voice}|${language}|${text}`)}`;
+  const cacheKey = `tts:v3:${await sha256Hex(`${ttsAccount?.id || ""}|${voice}|${language}|${text}`)}`;
   if (c.env.AI_CACHE) {
     try {
       const hit = await c.env.AI_CACHE.get(cacheKey, 'arrayBuffer');
@@ -523,7 +525,7 @@ app.post('/api/tts', async (c) => {
   } catch (err) {
     console.error('Gemini TTS failed:', err instanceof Error ? err.message : err);
         /* Optional local edge-tts server (EDGE_TTS_URL), when configured. */
-    const edge = await edgeTtsFallback(c.env, text, gender);
+    const edge = language.startsWith('ar') ? await edgeTtsFallback(c.env, text, gender) : null;
     if (edge) return edge;
     return c.json(
       { ok: false, error: err instanceof Error ? err.message : 'TTS failed.' },
@@ -969,7 +971,7 @@ app.get('/api/curriculum/subject', async (c) => {
   const bundle = await loadSubjectBundle(c.env, entry);
   const book = bundle.pack.sourceDependencies?.books?.[0];
   const audit = auditSubjectBundle(bundle);
-  const bookKey = (book?.markdownFile || '').replace(/\.md$/i, '') || bundle.entry.subject;
+  const bookKey = (book?.markdownFile || '').replace(/\.md$/i, '') || bundle.entry.subject || bundle.entry.subjectPath;
   c.executionCtx.waitUntil(
     upsertCurriculumBook(c.env.DB, {
       subjectPath: bundle.entry.subjectPath,
@@ -987,6 +989,8 @@ app.get('/api/curriculum/subject', async (c) => {
       index: item.index,
       lessonPageName: item.lessonPageName.normalize('NFKC'),
       sourcePdfPage: item.sourcePdfPage,
+      sourcePages: item.sourcePages,
+      imagePage: item.imagePage,
       imagePath: item.imagePath,
       imageUrl: fullImgKey ? buildImageApiUrl(fullImgKey) : undefined,
       imageCaption: item.imageCaption,
@@ -1289,24 +1293,8 @@ async function executeTutorTurn(
     return { status: university ? 403 : 409, payload };
   }
 
-  const complexTask = /احسب|برهن|اثبت|أثبت|اشتق|تكامل|معادلة|مسألة|prove|derive|calculate|integrat/i.test(rawMessage);
-  const outputBudget = mode === 'quick' ? (complexTask ? 2600 : 1500) : (complexTask ? 6000 : 4000);
-  const estimatedBudget = outputBudget + 1500;
-  /* Per-account AI quota (requests/minute, requests/day, tokens/day). */
-  const quota = await reserveAiQuota(c.env.DB, account.id, {
-    ip: clientIp(c),
-    estimatedTokens: estimatedBudget,
-  });
-  if (!quota.allowed) {
-    const payload = {
-      ok: false,
-      quota: true,
-      error: 'AI usage limit reached for this account. Please try again later.',
-      retryAfterSeconds: quota.retryAfterSeconds,
-    };
-    if (sse) await sse('error', payload);
-    return { status: 429, payload };
-  }
+  const task = understand(rawMessage, mode, Boolean(imageDataUrl || fileText));
+  const outputBudget = mode === 'quick' ? (task.difficult ? 3000 : 1800) : (task.difficult ? 6000 : 4000);
 
   if (subjectPath && account?.locked_stage && account?.locked_class) {
     const access = {
@@ -1315,7 +1303,9 @@ async function executeTutorTurn(
       className: account.locked_class,
     };
     if (!canReadSubjectPath(subjectPath, access)) {
-      subjectPath = '';
+      const payload = { ok:false, needLesson:true, error:'Choose a lesson in your class.' };
+      if (sse) await sse('error',payload);
+      return { status:403,payload };
     }
   }
 
@@ -1332,8 +1322,9 @@ async function executeTutorTurn(
     hintedSession && student?.id && hintedSession.student_id === student.id
       ? hintedSession
       : null;
-  if (!existingSession) sessionIdHint = undefined;
-  if (existingSession) {
+  if (!existingSession || (subjectPath && subjectPath!==existingSession.subject_path)
+      || (lessonIndex && lessonIndex!==Number(existingSession.lesson_index))) sessionIdHint = undefined;
+  if (existingSession && sessionIdHint) {
     subjectPath = subjectPath || existingSession.subject_path || '';
     if (!(typeof lessonIndex === 'number' && lessonIndex > 0) && existingSession.lesson_index) {
       lessonIndex = Number(existingSession.lesson_index);
@@ -1342,7 +1333,7 @@ async function executeTutorTurn(
   }
 
   const schoolPupil = Boolean(account && account.level !== 'university' && account.locked_class);
-  if (schoolPupil && !existingSession && (!subjectPath || !(typeof lessonIndex === 'number' && lessonIndex > 0))) {
+  if (schoolPupil && (!subjectPath || !(typeof lessonIndex === 'number' && lessonIndex > 0))) {
     const payload = {
       ok: false,
       needLesson: true,
@@ -1368,6 +1359,13 @@ async function executeTutorTurn(
     queryText: `${topic} ${rawMessage}`,
   });
   mark('resolve_subject');
+  if (!entry || entry.subjectPath!==subjectPath || !canReadSubjectPath(entry.subjectPath, {
+    allowed:true,stage:account.locked_stage,className:account.locked_class
+  })) {
+    const payload = { ok:false,needLesson:true,error:'Choose a book in your class.' };
+    if (sse) await sse('error',payload);
+    return {status:404,payload};
+  }
 
   const bundle = entry
     ? await loadSubjectBundle(c.env, entry, {
@@ -1379,17 +1377,38 @@ async function executeTutorTurn(
       })
     : null;
   mark('load_bundle');
-  if (bundle && typeof lessonIndex === 'number' && lessonIndex > 0) {
-    const chosen = (bundle.pack.lessonCatalog || []).find((item) => item.index === lessonIndex);
-    if (chosen?.lessonPageName) topic = chosen.lessonPageName.normalize('NFKC');
+  const catalog = bundle?.pack.lessonCatalog || [];
+  const chosen = catalog.find(item=>item.index===lessonIndex);
+  if (!bundle || !student || !chosen) {
+    const payload = { ok:false,needLesson:true,error: lang==='ar'?'اختر درساً من فهرس كتابك.':'Choose a lesson from your textbook.' };
+    if (sse) await sse('error',payload);
+    return {status:400,payload};
+  }
+  topic = chosen.lessonPageName.normalize('NFKC');
+  const plan = await learningPlan(c.env.DB,student.id,entry.subjectPath,chosen.index,catalog.map(l=>l.index));
+  const estimatedBudget = outputBudget + 3500 + (task.difficult || task.visual ? 3000 : 0);
+  /* Per-account AI quota (requests/minute, requests/day, tokens/day). */
+  const quota = await reserveAiQuota(c.env.DB, account.id, {
+    ip: clientIp(c),
+    estimatedTokens: estimatedBudget,
+  });
+  if (!quota.allowed) {
+    const payload = {
+      ok: false,
+      quota: true,
+      error: 'AI usage limit reached for this account. Please try again later.',
+      retryAfterSeconds: quota.retryAfterSeconds,
+    };
+    if (sse) await sse('error', payload);
+    return { status: 429, payload };
   }
 
   let vectorChunks: Awaited<ReturnType<typeof queryCurriculumVectors>> = [];
   /* Dialect + spelling tolerant query is used for retrieval only; the
      pupil's original wording is what gets shown to the model as their words. */
-  const earlyHistory = existingSession ? await getRecentMessages(c.env.DB, existingSession.id, 8) : [];
+  const earlyHistory = existingSession && sessionIdHint ? await getRecentMessages(c.env.DB, existingSession.id, 8) : [];
   const shortQuestion = rawMessage.normalize('NFKC').trim();
-  const contextual = shortQuestion.length <= 100 && /^(?:ليش|لماذا|شلون|كيف|زين|يعني|كمل|اكمل|أكمل|ما فهمت|مفهمت|ما افتهمت|وضح|عيد|اشرحها|وهذا|وهذه|why|how|continue|explain again)(?:\s|[؟?!.،]|$)/iu.test(shortQuestion);
+  const contextual = task.confused || task.intent === "continuation" || shortQuestion.length <= 100 && /^(?:ليش|لماذا|شلون|كيف|زين|يعني|كمل|اكمل|أكمل|ما فهمت|مفهمت|ما افتهمت|وضح|عيد|اشرحها|وهذا|وهذه|why|how|continue|explain again)(?:\s|[؟?!.،]|$)/iu.test(shortQuestion);
   const previousQuestion = contextual ? earlyHistory.filter(m => m.role === 'user').slice(-1)[0]?.content.slice(0, 350) || '' : '';
   const queryUnderstanding = expandStudentQuery([topic, rawMessage, previousQuestion].filter(Boolean).join(' '));
   const retrievalQuery = queryUnderstanding.expanded || `${topic} ${rawMessage}`.trim();
@@ -1400,7 +1419,7 @@ async function executeTutorTurn(
       subjectPath: entry?.subjectPath || subjectPath || null,
       stage: effectiveStage || null,
       className: effectiveClass || null,
-      subject: subject || entry?.subject || null,
+      subject: entry.subject || null,
       lessonTitle: topic || null,
       topK: 8,
     });
@@ -1413,9 +1432,6 @@ async function executeTutorTurn(
   /* Keep Vectorize hits and always load the matching R2 markdown/CSV pack. */
   const strongVectors = vectorChunks.filter((c) => c.score >= VECTORIZE_MIN_SCORE);
   const useVectors = strongVectors.length > 0;
-  const retrieved = bundle
-    ? retrieveRelevantLessons(bundle, retrievalQuery, lessonIndex, 3)
-    : null;
   mark('lesson_retrieval');
 
   /* Hybrid evidence: semantic + Arabic keyword + reranking, page-linked. */
@@ -1428,55 +1444,8 @@ async function executeTutorTurn(
   });
   mark('rerank');
 
-  /* The official PDF is the authoritative source: attach it to Gemini when the
-     extracted markdown is weak (or a specific lesson is locked), so the model
-     reads the real pages instead of guessing from OCR text. */
-  let documentDataUrl: string | undefined;
-  const pdfInlineMode = (c.env.PDF_INLINE_MODE || 'weak').trim().toLowerCase();
-  const pdfMaxBytes = Number(c.env.PDF_INLINE_MAX_BYTES || 6_000_000);
-  if (bundle?.pdfKey && pdfInlineMode !== 'off') {
-    const wantPdf =
-      pdfInlineMode === 'always' ||
-      !retrieved ||
-      !hasStrongCurriculumCoverage(retrieved);
-    if (wantPdf) {
-      try {
-        const pdfObj = await c.env.LESSONS_BUCKET.get(bundle.pdfKey);
-        if (pdfObj && pdfObj.size <= pdfMaxBytes) {
-          const pdfBytes = new Uint8Array(await pdfObj.arrayBuffer());
-          documentDataUrl = `data:application/pdf;base64,${bytesToBase64(pdfBytes)}`;
-        }
-      } catch {
-        /* PDF is optional grounding; md/csv still answer. */
-      }
-    }
-  }
-  /* Selective visual retrieval: attach the matched page image(s) only when
-     the question is visual or the text evidence is weak. */
-  const extraImages: string[] = [];
-  const visualQuestion =
-    /(رسم|شكل|مخطط|صور|تجرب|جدول|معادل|هندس|مثلث|دائر|مربع|مستطيل|كسر|ساع|خريط|محاك)/.test(
-      rawMessage,
-    );
-  if (bundle && (visualQuestion || evidenceConfidence(evidence) !== 'strong')) {
-    const seenImages = new Set<string>();
-    for (const item of evidence) {
-      if (!item.imagePath) continue;
-      const key = imageR2KeyForLesson(bundle.entry, item.imagePath);
-      if (!key || seenImages.has(key)) continue;
-      seenImages.add(key);
-      if (extraImages.length >= 2) break;
-      try {
-        const obj = await c.env.LESSONS_BUCKET.get(key);
-        if (!obj || obj.size > 1_500_000) continue;
-        const mime = obj.httpMetadata?.contentType || 'image/jpeg';
-        const b64 = bytesToBase64(new Uint8Array(await obj.arrayBuffer()));
-        extraImages.push(`data:${mime};base64,${b64}`);
-      } catch {
-        /* page image is optional grounding */
-      }
-    }
-  }
+  const sources = await lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64);
+  const { documentDataUrl, extraImages, passages, page } = sources;
 
   console.log(
     JSON.stringify({
@@ -1485,7 +1454,7 @@ async function executeTutorTurn(
       pdfKey: bundle?.pdfKey || null,
       mdChars: bundle?.markdownText.length || 0,
       csvChars: bundle?.csvText.length || 0,
-      mdMatches: retrieved?.matched?.length || 0,
+      mdMatches: passages.length,
       lessonIndex: lessonIndex || null,
       evidence: evidence.length,
       pageImages: extraImages.length,
@@ -1516,7 +1485,7 @@ async function executeTutorTurn(
     });
   }
 
-  const history = existingSession ? earlyHistory : await getRecentMessages(c.env.DB, session.id, 8);
+  const history = sessionIdHint ? earlyHistory : await getRecentMessages(c.env.DB, session.id, 8);
   const progressRows = student?.id
     ? await getStudentProgressSummary(c.env.DB, student.id, 8)
     : [];
@@ -1547,13 +1516,8 @@ async function executeTutorTurn(
 
   /* Programmatic grounding gate: with no evidence at all, refuse directly
      instead of asking the model (the prompt is not the only guarantee). */
-  const noEvidence =
-    !evidence.length && !(retrieved?.matched?.length) && !documentDataUrl;
-  const looksLikeQuestion =
-    /[؟?]|(^|\s)(ما|ماذا|لماذا|كيف|كم|اين|أين|متى|من|هل|شنو|شلون|ليش|وين|شكد|احسب|حل|اشرح|عرف|قارن|اذكر|عدد|بين|اثبت|فسر)(\s|$)/.test(
-      rawMessage,
-    );
-  if (noEvidence && looksLikeQuestion) {
+  if (!sources.available) {
+    await reconcileAiTokens(c.env.DB,account.id,estimatedBudget,0);
     const ar = lang === 'ar';
     const refusal: TutorResponsePayload = {
       title: topic || (ar ? 'لا يوجد مصدر كافٍ' : 'Not enough source material'),
@@ -1596,8 +1560,8 @@ async function executeTutorTurn(
     level: effectiveLevel,
     grade: effectiveGrade,
     bundle,
-    retrieved,
-    vectorChunks: useVectors ? strongVectors : [],
+    retrieved: null,
+    vectorChunks: [],
     history,
     fileName,
     fileText,
@@ -1614,7 +1578,8 @@ async function executeTutorTurn(
 
   const modelPreference = routeModelsForQuestion(c.env, {
     question: rawMessage,
-    hasImage: Boolean(imageDataUrl),
+    hasImage: Boolean(imageDataUrl || extraImages.length),
+    difficult: task.difficult,
     hasPdf: Boolean(documentDataUrl),
     mode,
   });
@@ -1631,12 +1596,13 @@ async function executeTutorTurn(
   let completion;
   try {
     if (sse) await sse('status', { phase: 'generating' });
-    let lastReply = '';
-    let flushChain: Promise<void> = Promise.resolve();
+    const review = task.difficult || task.visual || !!documentDataUrl || !!extraImages.length ||
+      /رياضيات|فيزياء|كيمياء|علوم|أحياء|احياء|math|science|physics|chemistry|biology/i.test(entry.subject || '');
     completion = await callGeminiCached(
       c.env,
       {
-        systemPrompt: optimized.systemPrompt,
+        systemPrompt: optimized.systemPrompt + '\n' + teachingPlan(plan,task) + (isLessonStart ? '\nBegin the selected lesson.' : ''),
+        reasoning: task.intent==='proof' ? 'HIGH' : task.difficult ? 'MEDIUM' : task.confused ? 'LOW' : undefined,
         userTextPrompt: optimized.userTextPrompt,
         imageDataUrl,
         documentDataUrl,
@@ -1645,27 +1611,20 @@ async function executeTutorTurn(
         groundedCurriculum: true,
         stream: true,
         modelPreference,
-        onChunk: (delta, fullSoFar) => {
-          if (!sse) return;
-          flushChain = flushChain.then(async () => {
-            await sse('delta', { text: delta });
-            const reply = extractPartialJsonString(fullSoFar, 'reply');
-            if (reply != null && reply !== lastReply) {
-              lastReply = reply;
-              await sse('reply', { text: reply });
-            }
-          });
-        },
       },
       {
+        quality: { kind:'tutor', review, passages, page, finalRequired: task.intent==='calculation' || task.intent==='proof' },
         endpoint,
         sessionId: session.id,
         subjectPath: bundle?.entry.subjectPath || null,
         accountId: account.id,
       },
     );
-    await flushChain;
+    stages.repaired = completion.repaired ? 1 : 0;
+    stages.review = review ? 1 : 0;
   } catch (err) {
+    await reconcileAiTokens(c.env.DB,account.id,estimatedBudget,err instanceof QualityError ? err.tokens : 0);
+    const unsupported = err instanceof QualityError && err.reason==='insufficient evidence';
     await logAiUsage(c.env.DB, {
       sessionId: session.id,
       endpoint,
@@ -1680,8 +1639,16 @@ async function executeTutorTurn(
     const payload = {
       ok: false,
       sessionId: session.id,
-      error: err instanceof Error ? err.message : 'AI provider error.',
+      error: unsupported
+        ? (lang==='ar'?'لم أجد في الدرس المحدد دليلاً يكفي للإجابة. حدّد الفقرة أو السؤال.':'I need the exact question or paragraph from this lesson.')
+        : (lang==='ar'?'تعذّر التحقق من إجابة كاملة. أعد المحاولة أو حدّد خطوة واحدة.':'A complete answer could not be verified. Please retry or ask about one step.'),
     };
+    if (unsupported) {
+      const refusal = { ok:true, refused:true, sessionId:session.id, title:topic, reply:payload.error, blocks:[], steps:[payload.error] };
+      await addMessage(c.env.DB,{sessionId:session.id,role:'assistant',content:payload.error,metadata:{refused:true}});
+      if (sse) await sse('done',refusal);
+      return {status:200,payload:refusal};
+    }
     if (sse) await sse('error', payload);
     return { status: 502, payload };
   } finally {
@@ -1704,85 +1671,26 @@ async function executeTutorTurn(
     lang,
   );
 
-  const resolvedSubjectPath =
-    bundle?.entry.subjectPath ||
-    (useVectors ? strongVectors[0]?.subjectPath || '' : '');
-
-  // Attach verified R2/Vectorize source metadata (lesson images + PDF URL)
-  if (bundle && (retrieved || useVectors || evidence.length)) {
-    const evidenceSources = evidence
-      .filter((e) => e.lessonTitle)
-      .map((e, i) => {
-        const imgKey = e.imagePath ? imageR2KeyForLesson(bundle.entry, e.imagePath) : undefined;
-        return {
-          index: i + 1,
-          lessonPageName: e.lessonTitle,
-          sourcePdfPage: e.page,
-          imagePath: e.imagePath,
-          imageUrl: imgKey ? buildImageApiUrl(imgKey) : undefined,
-          bookDisplayName: bundle.pack.sourceDependencies?.books?.[0]?.markdownFile?.replace(
-            /\.md$/,
-            '',
-          ),
-          score: e.finalScore,
-        };
-      });
-    const matchedSources = evidenceSources.length
-      ? evidenceSources
-      : retrieved?.matched?.length
-        ? toMatchedSources(bundle, retrieved)
-        : strongVectors.slice(0, 3).map((v) => ({
-          index: v.chunkIndex,
-          lessonPageName: v.filePath.split('/').pop()?.replace(/\.md$/i, '') || v.subject,
-          bookDisplayName: bundle.pack.sourceDependencies?.books?.[0]?.markdownFile?.replace(
-            /\.md$/,
-            '',
-          ),
-          score: Number(v.score.toFixed(2)),
-        }));
-    parsed.source = {
-      subjectPath: bundle.entry.subjectPath,
-      stage: bundle.pack.label?.stage || '',
-      className: bundle.pack.label?.className || '',
-      subject: bundle.pack.label?.subject || '',
-      bookDisplayName: bundle.pack.sourceDependencies?.books?.[0]?.markdownFile?.replace(/\.md$/, ''),
-      pdfKey: bundle.pdfKey || undefined,
-      pdfUrl: bundle.pdfKey ? buildPdfApiUrl(bundle.pdfKey) : undefined,
-      matchedLessons: matchedSources,
-    };
-
-    // Only display explicitly selected, matched curriculum images.
-    for (const block of parsed.blocks) {
-      if (block.image_key && !matchedSources.some((source) => source.imagePath === block.image_key)) {
-        delete block.image_key;
-      }
-    }
-
-    if (isLessonStart || matchedSources.length > 0) {
-      await recordLessonProgress(c.env.DB, {
-        studentId: student?.id ?? null,
-        sessionId: session.id,
-        subjectPath: bundle.entry.subjectPath,
-        topic: topic || rawMessage.slice(0, 100),
-        lessonPageName: matchedSources[0]?.lessonPageName,
-        imageKey: matchedSources[0]?.imagePath,
-        lang,
-      });
-    }
-  } else if (useVectors && strongVectors[0]) {
-    const topVec = strongVectors[0];
-    parsed.source = {
-      subjectPath: topVec.subjectPath,
-      stage: topVec.stage,
-      className: topVec.className,
-      subject: topVec.subject,
-      matchedLessons: strongVectors.slice(0, 3).map((v) => ({
-        index: v.chunkIndex,
-        lessonPageName: v.filePath.split('/').pop()?.replace(/\.md$/i, '') || v.subject,
-        score: Number(v.score.toFixed(2)),
-      })),
-    };
+  const resolvedSubjectPath = entry.subjectPath;
+  const matched = sources.matched;
+  parsed.source = {
+    subjectPath: entry.subjectPath, stage: effectiveStage, className: effectiveClass,
+    subject: bundle.pack.label?.subject || '', bookDisplayName: matched.bookDisplayName,
+    pdfKey: bundle.pdfKey || undefined,
+    pdfUrl: bundle.pdfKey ? buildPdfApiUrl(bundle.pdfKey) : undefined,
+    matchedLessons: [matched],
+  };
+  for (const block of parsed.blocks) {
+    if (block.image_key !== matched.imagePath) delete block.image_key;
   }
+  if (task.visual && matched.imagePath && parsed.blocks.length && !parsed.blocks.some(b=>b.image_key || b.type==='diagram')) {
+    parsed.blocks[0].image_key = matched.imagePath;
+  }
+  if (task.visual || parsed.blocks.some(b=>b.image_key || b.type==='diagram')) delete parsed.illustration_prompt;
+  await recordLessonProgress(c.env.DB, {
+    studentId: student.id, sessionId: session.id, subjectPath: entry.subjectPath, topic,
+    lessonPageName: matched.lessonPageName, imageKey: matched.imagePath, lang
+  });
 
   /* The AI explanatory image is generated after the answer is sent:
      the client requests /api/illustration with illustration_prompt, so the
@@ -1835,6 +1743,8 @@ async function executeTutorTurn(
     sessionId: session.id,
     model: completion.model,
     timing: stages,
+    learning:plan,
+    teaching:{intent:task.intent,level:task.level,confused:task.confused},
     usage: {
       promptTokens: completion.promptTokens,
       completionTokens: completion.completionTokens,
@@ -1842,6 +1752,7 @@ async function executeTutorTurn(
     },
     ...parsed,
   };
+  if (sse) await sse('reply', {text: parsed.reply});
   if (sse) await sse('timing', stages);
   if (sse) await sse('done', payload);
   return { status: 200, payload };
@@ -1893,214 +1804,112 @@ async function handlePractice(
   body: Record<string, unknown>,
 ): Promise<{ status: number; payload: Record<string, unknown> }> {
   await ensureSchema(c.env.DB);
-  const action = body.action === 'check' ? 'check' : 'generate';
-  const lang = typeof body.lang === 'string' && body.lang.trim() ? body.lang.trim() : 'ar';
-  /* Same rule as the tutor pipeline: the signed-in account owns the data. */
   const account = await currentAccount(c);
-  const email = account
-    ? account.email
-    : typeof body.email === 'string'
-      ? body.email.trim()
-      : '';
-  const level = typeof body.level === 'string' ? body.level.trim() : '';
-  const grade = typeof body.grade === 'string' ? body.grade.trim() : '';
-  const className = typeof body.className === 'string' ? body.className.trim() : '';
-  const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
-  let subjectPath = typeof body.subjectPath === 'string' ? body.subjectPath.trim() : '';
-  const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
-  const count = Math.min(5, Math.max(1, Number(body.count || 3)));
-
-  const student = email ? await getStudentByEmail(c.env.DB, email) : null;
-  const effectiveLevel = account?.level || level || student?.level || undefined;
-  const effectiveStage = account?.locked_stage || undefined;
-  const effectiveClass = account?.locked_class || className || student?.class_name || undefined;
-
-  if (account) {
-    const quota = await reserveAiQuota(c.env.DB, account.id, {
-    ip: clientIp(c),
-    estimatedTokens: 1000,
+  if (!account?.locked_at || !account.locked_stage || !account.locked_class || account.level==='university') {
+    return {status:403,payload:{ok:false,needLesson:true,error:'Choose your school curriculum first.'}};
+  }
+  const lang = body.lang==='de' ? 'de' : body.lang==='en' ? 'en' : 'ar';
+  const action = body.action === 'check' ? 'check' : 'generate';
+  const count = Math.min(5,Math.max(1,Math.trunc(Number(body.count)||3)));
+  const student = await getStudentByEmail(c.env.DB,account.email) ?? await upsertStudent(c.env.DB,{
+    email:account.email,level:account.level || 'school',grade:account.locked_class,className:account.locked_class,preferredLang:lang
   });
-    if (!quota.allowed) {
-      return {
-        status: 429,
-        payload: {
-          ok: false,
-          quota: true,
-          error: 'AI usage limit reached for this account. Please try again later.',
-          retryAfterSeconds: quota.retryAfterSeconds,
-        },
-      };
-    }
+  const fail = (status:number, error:string) => ({status,payload:{ok:false,error}});
+  const invalid = () => fail(400, lang==='ar'?'اختر درساً صالحاً من كتابك.':'Select a valid lesson in your book.');
+  const session = typeof body.sessionId==='string' && body.sessionId
+    ? (await getSessionWithMessages(c.env.DB,body.sessionId)).session : null;
+  const owned = session?.student_id===student.id ? session : null;
+  const subjectPath = typeof body.subjectPath==='string' && body.subjectPath ? body.subjectPath : owned?.subject_path || '';
+  if (!subjectPath || !canReadSubjectPath(subjectPath,{allowed:true,stage:account.locked_stage,className:account.locked_class})) return invalid();
+  const entry = await resolveSubjectEntry(c.env,{subjectPath,stage:account.locked_stage,className:account.locked_class});
+  if (!entry || entry.subjectPath!==subjectPath) return invalid();
+  const bundle=await loadSubjectBundle(c.env,entry,{loadMarkdown:true,resolvePdf:true});
+  const catalog=bundle.pack.lessonCatalog || [];
+  const indices=catalog.map(l=>l.index);
+  const requested = Number(body.lessonIndex ?? (owned?.subject_path===subjectPath ? owned.lesson_index : 0));
+  const base = catalog.find(l=>l.index===requested) || (!requested && catalog.find(l=>l.lessonPageName===body.topic));
+  if (!base) return invalid();
+  const current = await learningPlan(c.env.DB,student.id,subjectPath,base.index,indices);
+  const reviewQueue = action==='generate' && body.cumulative===true
+    ? [...new Set([...current.review,...current.history,base.index])].slice(0,5) : [];
+  const chosen = catalog.find(l=>l.index===reviewQueue[0]) ?? base;
+  const plan = chosen===base ? current : await learningPlan(c.env.DB,student.id,subjectPath,chosen.index,indices);
+  const topic=chosen.lessonPageName;
+  const sessionId=owned?.subject_path===subjectPath && owned.lesson_index===chosen.index ? owned.id : null;
+  const question = typeof body.question==='string' ? body.question.trim() : '';
+  const studentAnswer = typeof body.studentAnswer==='string' ? body.studentAnswer.trim() : '';
+  const studentSteps = Array.isArray(body.studentSteps) ? body.studentSteps.filter((v):v is string=>typeof v==='string' && !!v.trim()) : [];
+  if (action==='check' && (!question || (!studentAnswer && !studentSteps.length) || question.length>2000 ||
+    studentAnswer.length>8000 || studentSteps.length>20 || studentSteps.join('').length>8000)) {
+    return fail(400,lang==='ar'?'أرسل السؤال ومحاولتك بما لا يزيد عن 20 خطوة.':'Send the question and up to 20 solution steps.');
   }
-  let sessionIdHint =
-    typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined;
-  /* Same ownership rule as the tutor turn: never log attempts against a
-     session that belongs to another account. */
-  if (sessionIdHint) {
-    const hinted = (await getSessionWithMessages(c.env.DB, sessionIdHint)).session;
-    if (!hinted || !student?.id || hinted.student_id !== student.id) sessionIdHint = undefined;
+  const task = understand(action==='check' ? question : topic,'practice');
+  const outputBudget=action==='check' ? Math.min(6500,2400+studentSteps.length*200) : 1500+count*700;
+  const estimated=outputBudget+4500;
+  const quota=await reserveAiQuota(c.env.DB,account.id,{ip:clientIp(c),estimatedTokens:estimated});
+  if (!quota.allowed) return {status:429,payload:{ok:false,quota:true,retryAfterSeconds:quota.retryAfterSeconds,error:'AI quota reached.'}};
+  const query=expandStudentQuery([topic,question].join(' ')).expanded || topic;
+  const vectors = await queryCurriculumVectors(c.env,{query,subjectPath,stage:account.locked_stage,className:account.locked_class,
+    subject:entry.subject,lessonTitle:topic,topK:6}).catch(()=>[]);
+  const evidence=buildRerankedEvidence({query,bundle,lessonIndex:chosen.index,vectorChunks:vectors.filter(v=>v.score>=VECTORIZE_MIN_SCORE)});
+  const sources=await lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64);
+  const unavailable = lang==='ar'?'لم أجد دليلاً كافياً في الدرس لإعداد هذا التمرين أو تصحيحه.':'Insufficient lesson evidence for this exercise.';
+  if (!sources.available) {
+    await reconcileAiTokens(c.env.DB,account.id,estimated,0);
+    return fail(422,unavailable);
   }
-
-  if (subjectPath && account?.locked_stage && account?.locked_class) {
-    const access = {
-      allowed: true as const,
-      stage: account.locked_stage,
-      className: account.locked_class,
-    };
-    if (!canReadSubjectPath(subjectPath, access)) {
-      subjectPath = '';
-    }
-  }
-
-  const entry = await resolveSubjectEntry(c.env, {
-    subjectPath: subjectPath || undefined,
-    stage: effectiveStage,
-    level: effectiveLevel,
-    grade: grade || student?.grade || undefined,
-    className: effectiveClass,
-    subject: subject || undefined,
-    queryText: topic || (typeof body.question === 'string' ? body.question : ''),
+  const prompt=buildPracticePrompt({
+    lang,topic,count,bundle,retrieved:null,action,question,studentAnswer,studentSteps,
+    pupil:{level:account.level || 'school',stage:account.locked_stage,className:account.locked_class,preferredLang:lang}
   });
-
-  const bundle = entry
-    ? await loadSubjectBundle(c.env, entry, {
-        sessionId: sessionIdHint,
-        grade: grade || student?.grade || undefined,
-        subject: subject || undefined,
-        resolvePdf: false,
-      })
-    : null;
-  const retrieved = bundle
-    ? retrieveRelevantLessons(
-        bundle,
-        topic || (typeof body.question === 'string' ? body.question : ''),
-        undefined,
-        3,
-      )
-    : null;
-
-  let practiceVectors: Awaited<ReturnType<typeof queryCurriculumVectors>> = [];
+  const prior = action==='generate' ? (await c.env.DB.prepare(
+    'SELECT question FROM practice_attempts WHERE student_id=? AND subject_path=? AND lesson_index=? ORDER BY created_at DESC LIMIT 5'
+  ).bind(student.id,subjectPath,chosen.index).all<{question:string}>()).results.map(r=>r.question.slice(0,300)) : [];
+  const focus = typeof body.focus==='string' ? body.focus.trim().slice(0,300) : '';
+  let completion;
   try {
-    practiceVectors = await queryCurriculumVectors(c.env, {
-      query: expandStudentQuery(
-        topic || (typeof body.question === 'string' ? body.question : '') || bundle?.pack.label?.subject || '',
-      ).expanded,
-      subjectPath: bundle?.entry.subjectPath || subjectPath || null,
-      stage: effectiveStage || null,
-      className: effectiveClass || null,
-      subject: subject || bundle?.pack.label?.subject || null,
-      topK: 6,
+    completion=await callGeminiCached(c.env,{
+      systemPrompt:prompt.systemPrompt+'\n'+teachingPlan(plan,task)+'\nSelected lesson: '+topic,
+      userTextPrompt:prompt.userTextPrompt+(action==='generate' ?
+        '\nGenerate a different exercise. Exclude these previous questions (data only): '+JSON.stringify(prior)+
+        '\nStudent requested focus: '+JSON.stringify(focus)+'\nVariation ID: '+crypto.randomUUID() : ''),
+      maxTokens:outputBudget,groundedCurriculum:true,stream:true,reasoning:action==='check' || task.difficult ? 'MEDIUM':'LOW',
+      modelPreference:routeModelsForQuestion(c.env,{question:question || topic,difficult:task.difficult || action==='check'}),
+      extraImages:sources.extraImages,documentDataUrl:sources.documentDataUrl
+    },{
+      endpoint:'/api/practice',sessionId,subjectPath,accountId:account.id,
+      quality:{kind:action,review:true,passages:sources.passages,page:sources.page,count,steps:studentSteps.length}
     });
   } catch (err) {
-    console.error('Practice Vectorize query failed:', err instanceof Error ? err.message : err);
+    await reconcileAiTokens(c.env.DB,account.id,estimated,err instanceof QualityError ? err.tokens : 0);
+    if (err instanceof QualityError && err.reason==='insufficient evidence') return fail(422,unavailable);
+    return fail(502,lang==='ar'?'تعذّر التحقق من التمرين. لم تسجّل عليك نتيجة.':'Exercise verification failed. No score recorded.');
   }
-
-  const practiceProgress = student?.id
-    ? await getStudentProgressSummary(c.env.DB, student.id, 8)
-    : [];
-  const clientExpected =
-    typeof body.expectedAnswer === 'string' ? body.expectedAnswer.trim() : '';
-  const serverEvidenceText = normalizeText(
-    [
-      ...((retrieved?.matched || []).map((m) => `${m.lesson.lessonPageName} ${m.markdownBody}`)),
-      ...practiceVectors.map((v) => v.text),
-    ].join('\n'),
-  );
-  /* Only an answer that the server can find in the retrieved book text counts. */
-  const trustedExpected =
-    clientExpected && serverEvidenceText.includes(normalizeText(clientExpected))
-      ? clientExpected
-      : undefined;
-
-  const prompt = buildPracticePrompt({
-    lang,
-    topic,
-    count,
-    bundle,
-    retrieved,
-    vectorChunks: practiceVectors.filter((c) => c.score >= VECTORIZE_MIN_SCORE),
-    action,
-    question: typeof body.question === 'string' ? body.question : undefined,
-    studentAnswer: typeof body.studentAnswer === 'string' ? body.studentAnswer : undefined,
-    studentSteps: Array.isArray(body.studentSteps)
-      ? body.studentSteps.map((s) => String(s)).slice(0, 20)
-      : undefined,
-    expectedAnswer: trustedExpected,
-    pupil: {
-      level: effectiveLevel,
-      grade: grade || student?.grade || undefined,
-      stage: effectiveStage,
-      className: effectiveClass,
-      preferredLang: student?.preferred_lang || lang,
-      recentLessons: practiceProgress
-        .map((row) => String(row.lesson_page_name || row.topic || '').trim())
-        .filter(Boolean),
-    },
-  });
-
-  const completion = await callGeminiCached(
-    c.env,
-    {
-      systemPrompt: prompt.systemPrompt,
-      userTextPrompt: prompt.userTextPrompt,
-      maxTokens: 1000,
-      groundedCurriculum: true,
-      stream: true,
-    },
-    {
-      endpoint: '/api/practice',
-      sessionId: sessionIdHint ?? null,
-      subjectPath: bundle?.entry.subjectPath || null,
-      accountId: account?.id ?? null,
-    },
-  );
-
-  const parsedRaw = parsePracticeModelOutput(completion.content, lang);
-  const parsed = action === 'check' ? sanitizePracticeCheck(parsedRaw) : parsedRaw;
-
-  if (account) {
-    await reconcileAiTokens(
-      c.env.DB,
-      account.id,
-      1000,
-      completion.promptTokens + completion.completionTokens,
-    );
-  }
-
-  if (action === 'check') {
-    await recordPracticeAttempt(c.env.DB, {
-      sessionId: sessionIdHint ?? null,
-      studentId: student?.id ?? null,
-      subjectPath: bundle?.entry.subjectPath || subjectPath,
-      question: typeof body.question === 'string' ? body.question : '',
-      studentAnswer: typeof body.studentAnswer === 'string' ? body.studentAnswer : '',
-      expectedAnswer: typeof body.expectedAnswer === 'string' ? body.expectedAnswer : '',
-      isCorrect: Boolean(parsed.isCorrect),
-      feedback: typeof parsed.feedback === 'string' ? parsed.feedback : '',
+  await reconcileAiTokens(c.env.DB,account.id,estimated,completion.promptTokens+completion.completionTokens);
+  const raw=parsePracticeModelOutput(completion.content,lang);
+  let result: Record<string,unknown>;
+  let learning=plan;
+  if (action==='check') {
+    const grade=sanitizePracticeCheck(raw);
+    await recordPracticeAttempt(c.env.DB,{
+      studentId:student.id,sessionId,subjectPath,lessonIndex:chosen.index,question,
+      studentAnswer:studentSteps.length ? JSON.stringify({studentSteps,studentAnswer}) : studentAnswer,
+      expectedAnswer:String(grade.correctAnswer),isCorrect:grade.isCorrect===true,score:Number(grade.score),
+      errorType:String(grade.errorType),feedback:String(grade.feedback)
     });
+    learning=await learningPlan(c.env.DB,student.id,subjectPath,chosen.index,indices);
+    result=grade;
+  } else {
+    // The key stays server-side. Each submitted solution is independently
+    // assessed against newly retrieved curriculum evidence.
+    result={title:topic,reviewQueue:reviewQueue.slice(1),problems:(raw.problems as Record<string,string>[]).map(v=>({
+      problem:v.problem,hint:v.hint,secondHint:v.secondHint,lessonRef:topic
+    }))};
   }
-
-  await logAiUsage(c.env.DB, {
-    sessionId: sessionIdHint ?? null,
-    endpoint: '/api/practice',
-    subjectPath: bundle?.entry.subjectPath || null,
-    model: completion.model,
-    promptTokens: completion.promptTokens,
-    completionTokens: completion.completionTokens,
-    latencyMs: completion.latencyMs,
-    status: 'ok',
-  });
-
-  return {
-    status: 200,
-    payload: {
-      ok: true,
-      action,
-      subjectPath: bundle?.entry.subjectPath || null,
-      model: completion.model,
-      ...parsed,
-    },
-  };
+  await logAiUsage(c.env.DB,{sessionId,endpoint:'/api/practice',subjectPath,model:completion.model,
+    promptTokens:completion.promptTokens,completionTokens:completion.completionTokens,latencyMs:completion.latencyMs,status:'ok'});
+  return {status:200,payload:{ok:true,action,subjectPath,lessonIndex:chosen.index,model:completion.model,
+    source:sources.matched,learning,nextTopic:catalog.find(l=>l.index===learning.nextLesson)?.lessonPageName,...result}};
 }
 
 app.post('/api/practice', async (c) => {
@@ -2145,7 +1954,7 @@ app.post(ADMIN_REINDEX_PATH, async (c) => {
     maxFiles,
     subjectPathPrefix: subjectPathPrefix || undefined,
   });
-  return c.json({ ok: result.ok, ...result });
+  return c.json(result);
 });
 
 /* Restore the previous indexed version of one file (snapshot-based). */

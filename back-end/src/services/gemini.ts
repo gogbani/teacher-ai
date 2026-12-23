@@ -11,6 +11,8 @@ export interface AiCompletionResult {
   promptTokens: number;
   completionTokens: number;
   latencyMs: number;
+  finishReason?: string;
+  repaired?: boolean;
 }
 
 interface GeminiPart {
@@ -21,6 +23,7 @@ interface GeminiPart {
 
 interface GeminiResponse {
   modelVersion?: string;
+  promptFeedback?: { blockReason?: string };
   candidates?: Array<{
     content?: { parts?: GeminiPart[] };
     finishReason?: string;
@@ -59,6 +62,7 @@ export interface QuestionRouting {
   hasImage?: boolean;
   hasPdf?: boolean;
   mode?: string;
+  difficult?: boolean;
 }
 
 /**
@@ -70,7 +74,7 @@ export function routeModelsForQuestion(env: Env, routing: QuestionRouting): stri
   const base = buildModelCandidates(env);
   const q = routing.question || '';
   const hard =
-    Boolean(routing.hasImage || routing.hasPdf) ||
+    Boolean(routing.difficult || routing.hasImage || routing.hasPdf) ||
     q.length > 220 ||
     /(احسب|حل|اثبت|برهن|معادلة|فسر|قارن|لماذا|مسألة|كيمياء|فيزياء|تجربة|محاكاة)/.test(q) ||
     routing.mode === 'homework' ||
@@ -152,6 +156,7 @@ function buildRequestBody(
     extraImages?: string[];
     maxTokens?: number;
     temperature?: number;
+    reasoning?: 'LOW' | 'MEDIUM' | 'HIGH';
     groundedCurriculum?: boolean;
   },
   options?: { omitThinking?: boolean },
@@ -178,11 +183,12 @@ function buildRequestBody(
     }
   }
   const generationConfig: Record<string, unknown> = {
+    responseMimeType: 'application/json',
     temperature: params.temperature ?? defaultTemp,
     maxOutputTokens: params.maxTokens ?? 1800,
   };
   if (!options?.omitThinking) {
-    const tc = buildThinkingConfig(env, model);
+    const tc = buildThinkingConfig(params.reasoning ? { ...env, GEMINI_THINKING_LEVEL: params.reasoning } : env, model);
     if (tc) generationConfig.thinkingConfig = tc;
   }
   return {
@@ -367,6 +373,7 @@ export async function callGemini(
     extraImages?: string[];
     maxTokens?: number;
     temperature?: number;
+    reasoning?: 'LOW' | 'MEDIUM' | 'HIGH';
     groundedCurriculum?: boolean;
     /** When true (default), use streamGenerateContent. */
     stream?: boolean;
@@ -470,8 +477,10 @@ export async function callGemini(
         let completionTokens = 0;
         let modelVersion = model;
         let streamError = '';
+        let finishReason = '';
 
         for await (const chunk of iterateGeminiStream(res.body)) {
+          finishReason = chunk.promptFeedback?.blockReason || chunk.candidates?.[0]?.finishReason || finishReason;
           if (chunk.error?.message) {
             streamError = chunk.error.message;
             errors.push(`${model}: ${streamError}`);
@@ -484,7 +493,7 @@ export async function callGemini(
             if (!emittedText) {
               emittedText = true;
               firstTextMs = Date.now() - attemptStartedAt;
-              clearTimeout(firstTextTimeout);
+              if (firstTextTimeout !== undefined) clearTimeout(firstTextTimeout);
             }
             content += delta;
             params.onChunk?.(delta, content);
@@ -493,12 +502,12 @@ export async function callGemini(
           if (chunk.usageMetadata) {
             promptTokens = Number(chunk.usageMetadata.promptTokenCount || promptTokens);
             completionTokens = Number(
-              chunk.usageMetadata.candidatesTokenCount || completionTokens,
+              Math.max(chunk.usageMetadata.candidatesTokenCount || 0, (chunk.usageMetadata.totalTokenCount || 0) - promptTokens, completionTokens),
             );
           }
         }
 
-        if (!content.trim()) {
+        if (!content.trim() && !finishReason) {
           if (!streamError) errors.push(`${model}: empty streamed completion`);
           console.error(
             JSON.stringify({
@@ -529,6 +538,7 @@ export async function callGemini(
         );
         return {
           content: content.trim(),
+          finishReason: finishReason || "INTERRUPTED",
           model: modelVersion,
           promptTokens,
           completionTokens,
@@ -556,7 +566,7 @@ export async function callGemini(
       }
 
       const content = textFromChunk(data).trim();
-      if (!content) {
+      if (!content && !data?.promptFeedback?.blockReason && !data?.candidates?.[0]?.finishReason) {
         const reason = data?.candidates?.[0]?.finishReason;
         errors.push(`${model}: empty completion${reason ? ` (${reason})` : ''}`);
         console.error(
@@ -586,13 +596,14 @@ export async function callGemini(
       );
       return {
         content,
+        finishReason: data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason || "INTERRUPTED",
         model: data?.modelVersion || model,
         promptTokens: Number(data?.usageMetadata?.promptTokenCount || 0),
         completionTokens: Number(data?.usageMetadata?.candidatesTokenCount || 0),
         latencyMs,
       };
     } catch (err) {
-      if (emittedText) throw err;
+      if (emittedText) return { content: '', model, finishReason: 'INTERRUPTED', promptTokens: 0, completionTokens: 0, latencyMs:Date.now()-startedAt };
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(`${model}: ${msg}`);
       console.error(
@@ -606,7 +617,7 @@ export async function callGemini(
       );
     } finally {
       clearTimeout(timeout);
-      clearTimeout(firstTextTimeout);
+      if (firstTextTimeout !== undefined) clearTimeout(firstTextTimeout);
     }
   }
 
@@ -645,9 +656,10 @@ export async function callGeminiTts(
   const languageCode = (params.languageCode || env.GEMINI_TTS_LANGUAGE || 'ar-IQ').trim();
   /* Audio Profile + Director's Notes: describe the speaker and the delivery
      before the transcript so Gemini TTS acts the part instead of reading flat. */
+  const dialect = languageCode.startsWith('de') ? 'standard German' : languageCode.startsWith('en') ? 'English' : 'Iraqi Arabic';
   const directedText = [
-    `Audio Profile: ${male ? 'Male' : 'Female'} Iraqi school teacher in their 30s, native Iraqi Arabic speaker, warm, clear and patient.`,
-    "Director's Notes: You are teaching one young pupil. Speak slowly and clearly, pause briefly after key terms, numbers and equations, and sound encouraging and human - never robotic. Keep the Iraqi dialect natural and local.",
+    `Audio Profile: ${male ? 'Male' : 'Female'} Iraqi school teacher in their 30s, native ${dialect} speaker, warm, clear and patient.`,
+    "Director's Notes: You are teaching one young pupil. Speak slowly and clearly, pause briefly after key terms, numbers and equations, and sound encouraging and human - never robotic. Use only the transcript language and never translate it.",
     `Transcript: ${text}`,
   ].join('\n');
   /* Newest Flash TTS ids first; unknown ids fail fast and fall through. */
@@ -697,7 +709,8 @@ export async function callGeminiTts(
       };
     };
     try {
-      let r = await tryOnce(false);
+      let r = await tryOnce(true);
+      if (!r.ok && r.status === 400) r = await tryOnce(false);
       if (!r.ok && r.status === 429) {
         console.warn(JSON.stringify({ event: 'gemini_tts_rate_limited', model }));
         throw new Error('TTS provider rate limited (429)');

@@ -148,6 +148,10 @@ export function isOcrPlaceholderText(text: string): boolean {
 }
 
 /** Split long text into overlapping character windows. */
+export function indexedPieces(body: string) {
+  return chunkText(body).filter(p => !isOcrPlaceholderText(p));
+}
+
 export function chunkText(text: string, size = CHUNK_CHARS, overlap = CHUNK_OVERLAP): string[] {
   const cleaned = text.replace(/\r\n/g, '\n').normalize('NFKC').trim();
   if (!cleaned) return [];
@@ -320,7 +324,7 @@ export async function indexCurriculumFromR2(
         continue;
       }
 
-      const pieces = chunkText(body).filter((p) => !isOcrPlaceholderText(p));
+      const pieces = indexedPieces(body);
       if (!pieces.length) continue;
 
       const fileIds: string[] = [];
@@ -565,7 +569,7 @@ export async function queryCurriculumVectors(
           else {
             /* Metadata text can be stale after the R2 file changed: prefer
                the freshly read chunk from the current object. */
-            const pieces = chunkText(body);
+            const pieces = indexedPieces(body);
             text = (pieces[Number(meta.chunk ?? meta.chunkIndex ?? 0)] || text).slice(0, 1400);
           }
         }

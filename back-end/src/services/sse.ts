@@ -56,7 +56,7 @@ export function createSseResponse(
         try {
           await send('error', {
             ok: false,
-            error: err instanceof Error ? err.message : 'Stream failed.',
+            error: 'The teacher could not finish this response. Please try again.',
           });
         } catch {
           /* controller may already be closed */

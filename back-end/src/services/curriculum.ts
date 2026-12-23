@@ -87,7 +87,7 @@ function readSessionPack(opts: LoadSubjectBundleOptions & { subjectPath: string 
   const now = Date.now();
   for (const key of sessionPackKeys({ ...opts, subjectPath: opts.subjectPath })) {
     const hit = sessionPackCache.get(key);
-    if (hit && hit.expiresAt > now) return hit.bundle;
+    if (hit && hit.expiresAt > now && hit.bundle.entry.subjectPath === opts.subjectPath) return hit.bundle;
     if (hit) sessionPackCache.delete(key);
   }
   return null;
@@ -187,7 +187,8 @@ function parseCsvRows(csv: string): CsvLessonRow[] {
     const cols = records[i];
     if (i === 0 && cols.some((cell) => /الموضوع|الصفحة/.test(cell))) continue;
     if (cols.length < 3) continue;
-    const page = Number(cols[1]) || i;
+    const value = Number(cols[1].replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)));
+    const page = Number.isSafeInteger(value) && value > 0 ? value : 0;
     const topic = (cols[2] || '').trim();
     const imagePath = (cols[3] || '').trim();
     if (!topic) continue;
@@ -200,16 +201,22 @@ function catalogFromCsv(rows: CsvLessonRow[], bookName: string): LessonCatalogIt
   const catalog: LessonCatalogItem[] = [];
   const seen = new Map<string, LessonCatalogItem>();
   for (const row of rows) {
-    const key = normalizeText(row.topic);
+    const key = normalizeText(row.topic) || row.topic;
     const existing = seen.get(key);
     if (existing) {
-      if (!existing.imagePath && row.imagePath) existing.imagePath = row.imagePath;
+      if (row.page && !existing.sourcePages?.includes(row.page)) existing.sourcePages?.push(row.page);
+      if (!existing.imagePath && row.imagePath) {
+        existing.imagePath = row.imagePath;
+        existing.imagePage = row.page || undefined;
+      }
       continue;
     }
     const item: LessonCatalogItem = {
       index: catalog.length + 1,
       lessonPageName: row.topic,
-      sourcePdfPage: row.page,
+      sourcePdfPage: row.page || undefined,
+      sourcePages: row.page ? [row.page] : [],
+      imagePage: row.imagePath && row.page ? row.page : undefined,
       imagePath: row.imagePath || undefined,
       bookDisplayName: bookName,
     };
@@ -239,7 +246,7 @@ export async function getPromptFilesIndex(env: Env): Promise<PromptFilesIndex> {
   // Shared catalog cache survives isolate eviction; R2 remains authoritative.
   const cacheKey = 'curriculum:catalog:v2';
   try {
-    const shared = await env.AI_CACHE.get<PromptFilesIndex>(cacheKey, 'json');
+    const shared = await env.AI_CACHE?.get<PromptFilesIndex>(cacheKey, 'json');
     if (shared?.version === 2 && Array.isArray(shared.files) && shared.files.length &&
         Date.now() - Date.parse(shared.updatedAt) < CACHE_TTL_MS) {
       indexCache = { data: shared, expiresAt: Date.parse(shared.updatedAt) + CACHE_TTL_MS };
@@ -321,7 +328,7 @@ export async function getPromptFilesIndex(env: Env): Promise<PromptFilesIndex> {
   };
   indexCache = { data: parsed, expiresAt: now + CACHE_TTL_MS };
   try {
-    await env.AI_CACHE.put(cacheKey, JSON.stringify(parsed), { expirationTtl: Math.ceil(CACHE_TTL_MS / 1000) });
+    await env.AI_CACHE?.put(cacheKey, JSON.stringify(parsed), { expirationTtl: Math.ceil(CACHE_TTL_MS / 1000) });
   } catch { /* Cache failure must not prevent curriculum access. */ }
   return parsed;
 }
@@ -492,7 +499,7 @@ export async function resolveSubjectEntry(
 function parseMarkdownLessons(md: string): MarkdownLessonChunk[] {
   if (!md) return [];
   const chunks: MarkdownLessonChunk[] = [];
-  const parts = md.split(/\n###\s+/);
+  const parts = ('\n' + md).split(/\n###\s+/);
   for (let i = 1; i < parts.length; i++) {
     const block = parts[i];
     const firstNewline = block.indexOf('\n');

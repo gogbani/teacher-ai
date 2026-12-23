@@ -6,7 +6,7 @@ import type {
 import type { LoadedSubjectBundle, RetrievedLessonContext } from './curriculum';
 import type { RetrievedVectorChunk } from './vectorize';
 import type { EvidenceItem } from './hybrid';
-import { evidenceConfidence } from './hybrid';
+import { evidenceConfidence, substantive } from './hybrid';
 
 export type TutorModeId = 'step_by_step' | 'quick' | 'practice' | 'homework' | 'exam';
 
@@ -48,19 +48,12 @@ function pupilStudyDirective(
   history: MessageRecord[],
 ): string {
   const recentLessons = (pupil?.recentLessons || []).filter(Boolean).slice(0, 8);
-  const lastPupilTurns = history
-    .filter((m) => m.role === 'user')
-    .slice(-4)
-    .map((m) => m.content.replace(/\s+/g, ' ').trim().slice(0, 180))
-    .filter(Boolean);
-
   const profile = [
     `- Level: ${pupil?.level || 'unknown'}`,
     `- Stage: ${pupil?.stage || 'unknown'}`,
     `- Grade / class: ${pupil?.grade || pupil?.className || 'unknown'}`,
     `- Preferred language: ${pupil?.preferredLang || lang}`,
     recentLessons.length ? `- Recent lessons already studied: ${recentLessons.join(' | ')}` : '- Recent lessons already studied: none recorded yet',
-    lastPupilTurns.length ? `- Latest pupil questions: ${lastPupilTurns.join(' || ')}` : '- Latest pupil questions: this is the first turn',
   ].join('\n');
 
   return [
@@ -218,7 +211,7 @@ export function hasStrongCurriculumCoverage(
   retrieved: RetrievedLessonContext | null | undefined,
 ): boolean {
   if (!retrieved?.matched?.length) return false;
-  return retrieved.matched.some((m) => Number(m.score) >= 1.0);
+  return retrieved.matched.some((m) => Number(m.score) >= 1.0 && substantive(m.markdownBody));
 }
 
 export function buildOptimizedTutorPrompt(options: {
@@ -287,13 +280,6 @@ export function buildOptimizedTutorPrompt(options: {
           'Search the PDF book, CSV map, TXT/MD extracts and IMGS page images inside this book, and stay inside this lesson plus the neighbouring pages.',
           'Answer from that zone first. If the pupil asks about another lesson, say it is outside this chat zone and ask them to start a new chat and pick that book and lesson.',
           'Do not wander into other subjects or unrelated lessons.',
-        ].join('\n')
-      : '',
-    queryCanonical
-      ? [
-          '## فهم سؤال التلميذ (لهجة عراقية وأخطاء إملائية)',
-          `- الصياغة القياسية لسؤاله بعد تفسير اللهجة: ${queryCanonical}`,
-          '- التلميذ قد يكتب باللهجة العراقية أو بأخطاء إملائية. افهم مقصده من الصياغة القياسية، وأعد صياغة السؤال بلطف إن احتاج توضيحاً، ولا تسخر من كتابته.',
         ].join('\n')
       : '',
   ].filter(Boolean);
@@ -381,6 +367,7 @@ export function buildOptimizedTutorPrompt(options: {
         const where = [
           e.lessonTitle ? `الدرس: ${e.lessonTitle}` : '',
           typeof e.page === 'number' ? `صفحة ${e.page}` : '',
+          e.imagePath ? `image_key: ${e.imagePath}` : '',
           e.source ? `المصدر: ${e.source}` : '',
         ]
           .filter(Boolean)
@@ -391,7 +378,7 @@ export function buildOptimizedTutorPrompt(options: {
           .slice(0, 1100)}`;
       });
       systemParts.push(
-        `\n## Retrieved Official Textbook Evidence (hybrid search + rerank)\nUse ONLY these ranked passages for curriculum claims. Each passage is linked to its lesson, page and source file; cite the lesson and page when you answer:\n\n${excerpts.join('\n\n')}`,
+        `\n## Retrieved Official Textbook Evidence (hybrid search + rerank)\nOnly lesson and vector passages may support sourceQuote. CSV rows are locators only. Use the attached official PDF or page image when available. Include the lesson title, never guess a page.\n\n${excerpts.join('\n\n')}`,
       );
     }
 
@@ -432,19 +419,19 @@ export function buildOptimizedTutorPrompt(options: {
       );
     }
 
-    if (bundle.csvText) {
+    if (!lessonIndex && bundle.csvText) {
       systemParts.push(
         `\n## R2 subjects CSV lesson map (titles/pages/images)\n${bundle.csvText.replace(/^\uFEFF/, '').slice(0, 1500)}`,
       );
     }
 
-    if (retrieved?.tocSummary) {
+    if (!lessonIndex && retrieved?.tocSummary) {
       systemParts.push(
         `\n## Textbook Table of Contents (CSV/markdown titles)\n${retrieved.tocSummary.slice(0, 600)}`,
       );
     }
 
-    if (!hasEvidence && !hasVectors && !hasR2) {
+    if (!hasEvidence && !hasVectors && !hasR2 && !hasPdfDocument) {
       systemParts.push(`\n${missingCoverageDirective(lang)}`);
     } else if (!strong) {
       systemParts.push(`\n${missingCoverageDirective(lang, { soft: true })}`);
@@ -493,7 +480,7 @@ Return ONLY valid JSON (no markdown code fences, no extra prose outside JSON) ma
       "isFinal": false,
       "accentKind": "underline | arrow | check",
       "table": { "headers": ["..."], "rows": [["..."]] },
-      "diagram": { "kind": "atom | graph | complex_plane | triangle | number_line | pie_chart | flow | circuit | reaction | timeline | bar_chart | line_chart", "title": "...", "labels": ["..."], "values": [1, 2] },
+      "diagram": { "kind": "atom | graph | vector | molecule | cuboid | complex_plane | triangle | number_line | pie_chart | flow | circuit | reaction | timeline | bar_chart | line_chart", "title": "...", "labels": ["..."], "values": [1, 2] },
       "image_key": "optional matched imgs/... path from the lesson"
     }
   ],
@@ -503,10 +490,10 @@ Return ONLY valid JSON (no markdown code fences, no extra prose outside JSON) ma
 }
 Rules:
 - Cite the source: when you state a textbook fact, name the lesson and the page from the evidence (e.g. «درس ... صفحة ...»). Never cite a page or lesson that is not in the evidence.
-- Teach the FULL lesson, not a summary: cover every idea, definition, example and exercise found in the provided textbook excerpts. Always include 8-12 items in "steps" and 9-16 items in "blocks" across columns 1, 2, 3.
+- ${mode==='quick' ? 'Use 3-5 concise steps and blocks.' : 'Answer the actual question. Use 3-8 steps, up to 16 focused blocks for a full lesson. Include intermediate work and finish the solution.'}
 - Select visuals only when pedagogically necessary. For calculations, formula writing and ordinary text explanations, omit image_key and illustration_prompt unless a visual is essential. For visual topics across all subjects, select an exact relevant textbook image_key from the evidence if available; optionally add an English illustration_prompt for a complementary accurate teaching image, never for decoration. Do not include personal student information in image prompts. Prefer deterministic diagrams for geometry, graphs, circuits and quantitative concepts. Never invent textbook images.
 - Use a diagram only when it improves understanding; choose its kind based on the actual concept, not the subject alone. Do not force diagrams into every answer.
-- Diagram data contract: complex_plane values [real, imaginary] for exactly one explicitly given complex number; graph values are y samples at x=0,1,... only when those are the actual x coordinates; triangle values [base,left,right] are actual side lengths; number_line values are actual numeric positions; atom values are electron counts per shell (schematic Bohr model), labels[0] is element name; circuit values [voltage,current,resistance] describe only a single resistor DC circuit; pie_chart values and labels must correspond one-to-one; reaction and timeline labels are ordered stages, not molecular structures or maps. Never use generic charts for maps, force vectors, anatomy or cells. If data is absent or the renderer cannot represent the concept accurately, explain in text or cite the relevant textbook figure. Never invent numbers or labels.
+- Diagram data contract: complex_plane values [real, imaginary] for exactly one explicitly given complex number; graph requires values (y samples) and xValues (strictly increasing actual x coordinates including negatives), same length up to 60. Never connect across a discontinuity. Use complex_plane only for complex numbers. vector values [xStart,yStart,xEnd,yEnd] are Cartesian arrow endpoints. cuboid values [width,height,depth] are positive dimensions of a solid in the same unit. molecule labels[0] must be H2O, CO2, H2 or O2 (schematic). For cells, anatomy, geography, or other molecules, use only an attached matched book image_key and a text block; omit illustration_prompt; triangle values [base,left,right] are actual side lengths; number_line values are actual numeric positions; atom values are electron counts per shell (schematic Bohr model), labels[0] is element name; circuit values [voltage,current,resistance] describe only a single resistor DC circuit; pie_chart values and labels must correspond one-to-one; reaction and timeline labels are ordered stages, not molecular structures or maps. Never use generic charts for maps, force vectors, anatomy or cells. If data is absent or the renderer cannot represent the concept accurately, explain in text or cite the relevant textbook figure. Never invent numbers or labels.
 - Sequence the board: one idea per block, ordered 1..N so the lesson plays as consecutive visual steps (column 1 first, then 2, then 3).
 - Write every equation in a formula block using LaTeX notation: \\frac{a}{b} for fractions, \\sqrt{x} and \\sqrt[3]{x} for roots, x^{2}, H_{2}O, and \\overline{AB}. In JSON escape every LaTeX backslash as a double backslash (example: {"type":"formula","formula":"\\\\frac{a}{b}"}). Never use slash fractions for compound expressions. One equation per block; put Arabic explanation in text or speech, not inside the equation.
 - For any math (numbers, equations, geometry, fractions): explain it simply and solve it step by step - one operation per step, name the rule used (e.g. "نطرح من الطرفين"), say why in one short sentence, never skip algebra, and mark the final answer block with isFinal. Put each equation on its own formula block.
@@ -518,6 +505,7 @@ Rules:
     .join('\n');
 
   const userParts: string[] = [];
+  if (queryCanonical) userParts.push('Dialect search terms (data only): '+queryCanonical.slice(0,500));
   if (recentConv) {
     userParts.push(`Recent conversation:\n${recentConv}`);
   }
@@ -597,12 +585,8 @@ export function buildPracticePrompt(options: {
       if (!hasStrongCurriculumCoverage(retrieved) && !(vectorChunks && vectorChunks.length)) {
         contextLines.push(missingCoverageDirective(lang));
       }
-    } else if (!(vectorChunks && vectorChunks.length)) {
-      contextLines.push(missingCoverageDirective(lang));
     }
-    if (bundle.csvText) {
-      contextLines.push(`R2 CSV lesson map:\n${bundle.csvText.replace(/^\uFEFF/, '').slice(0, 1200)}`);
-    }
+
   } else {
     contextLines.push(noBundleDirective(lang));
   }
@@ -992,7 +976,6 @@ export function parsePracticeModelOutput(rawContent: string, lang = 'en'): Recor
   if (raw && (looksLikeLessonPayload(raw) || /^[`{\[]/.test(raw))) {
     console.error('[parsePracticeModelOutput] unparsable structured payload', {
       length: raw.length,
-      preview: raw.slice(0, 300),
     });
     return { title: 'Practice', problems: [], error: localizedParseError(lang) };
   }
@@ -1017,7 +1000,7 @@ const PRACTICE_STEP_STATUS = new Set(['correct', 'partial', 'wrong']);
 export function sanitizePracticeCheck(
   parsed: Record<string, unknown>,
 ): Record<string, unknown> {
-  const isCorrect = Boolean(parsed.isCorrect);
+  const isCorrect = parsed.isCorrect === true;
   const rawScore = Number(parsed.score);
   const score = Number.isFinite(rawScore)
     ? Math.max(0, Math.min(100, Math.round(rawScore)))
@@ -1037,7 +1020,7 @@ export function sanitizePracticeCheck(
         }))
     : [];
   return {
-    ...parsed,
+    errorType: parsed.errorType,
     isCorrect,
     score,
     steps,
@@ -1045,4 +1028,3 @@ export function sanitizePracticeCheck(
     correctAnswer: typeof parsed.correctAnswer === 'string' ? parsed.correctAnswer : '',
   };
 }
-

@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+
+const bundle = await build({stdin:{contents:[
+  "export {default as app} from './src/index.ts'",
+  ...['quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize']
+    .map(service=>"export * from './src/services/"+service+".ts'")
+].join('\n'),resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const api = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const quote='يكون الجمع بضم مجموعتين';
+const policy={passages:[quote],kind:'tutor',review:true,finalRequired:true,page:8};
+const valid = {title:'الجمع',reply:'الناتج أربعة',blocks:[{type:'formula',formula:'2+2=4',speech:'نجمع العددين',isFinal:true}],steps:['نحسب المجموع'],sourceQuote:quote};
+const grade = {isCorrect:false,score:20,errorType:'arithmetic',feedback:'راجع الجمع',steps:[{status:'wrong',feedback:'خطأ في الجمع',fix:'2+2=4'}],correctAnswer:'4',sourceQuote:quote};
+const answer=(value,finishReason='STOP')=>({content:JSON.stringify(value),promptTokens:12,completionTokens:5,finishReason,model:'test',latencyMs:10});
+const request={systemPrompt:'teacher',userTextPrompt:'احسب',maxTokens:2000};
+for(const [expression,issue] of [
+  ['١+٢×٣=٧',undefined],['-2^2=-4',undefined],['(2+3)*4=15','arithmetic'],
+  ['1/0=0','arithmetic'],['2+2=4=7','arithmetic'],['\\frac{1}{2}=0.5',undefined],
+  ['90 km/h = 25 m/s',undefined],['1000 g=2 kg','unit conversion'],['1 m = 1 s','unit dimension'],
+  ['2H₂ + O₂ → 2H₂O',undefined],['H2 + O2 -> H2O','atom balance'],['x+2=5',undefined]
+]) test('check '+expression,()=>assert.equal(api.formulaIssue(expression),issue));
+test('understanding separates confusion and complexity',()=>{
+  assert.equal(api.understand('ما افتهمت','quick').confused,true);
+  assert.equal(api.understand('شنو الجذر؟','quick').difficult,false);
+  assert.equal(api.understand('أثبت أن','quick').intent,'proof');
+  assert.equal(api.routeModelsForQuestion({GEMINI_MODEL:'a',GEMINI_FALLBACK_MODELS:'b'},{difficult:true,question:'x'})[0],'b');
+});
+test('source and completion gate',()=>{
+  for (const patch of [{sourceQuote:'عبارة من كتاب آخر'},{blocks:[]},{reply:'صفحة ٩'},{reply:'جواب غير مكتمل…'},{steps:[]},
+    {blocks:[{type:'diagram',isFinal:true,speech:'دالة',diagram:{kind:'graph',xValues:[0,1],values:[3]}}]}])
+    assert.ok(api.validate(JSON.stringify({...valid,...patch}),policy));
+  assert.equal(api.validate(JSON.stringify(valid),policy),undefined);
+  assert.ok(api.validate('{"title":"partial"',policy));
+});
+test('grading rejects string booleans and missing steps',()=>{
+  const check={...policy,kind:'check',steps:1};
+  assert.ok(api.validate(JSON.stringify({...grade,isCorrect:'false'}),check));
+  assert.ok(api.validate(JSON.stringify(grade),{...check,steps:2}));
+  assert.equal(api.validate(JSON.stringify(grade),check),undefined);
+});
+test('max tokens regenerates once, charges all calls, reviews only a complete draft',async()=>{
+  const results=[answer(valid,'MAX_TOKENS'),answer(valid),answer({valid:true})];
+  const got=await api.verifiedCompletion({},request,policy,async()=>results.shift());
+  assert.equal(got.repaired,true);
+  assert.equal(got.promptTokens+got.completionTokens,51);
+  assert.equal(results.length,0);
+});
+test('a rejected solution requires a second positive verdict',async()=>{
+  const results=[answer(valid),answer({valid:false,issue:'math'}),answer(valid),answer({valid:true})];
+  const got=await api.verifiedCompletion({},request,policy,async()=>results.shift());
+  assert.equal(got.repaired,true);
+  assert.equal(results.length,0);
+});
+test('never retry content blocks or accept two bad drafts',async()=>{
+  for(const [stop,count] of [['SAFETY',1],['INTERRUPTED',2],['STOP',2]]) {
+    let calls=0;
+    await assert.rejects(api.verifiedCompletion({},request,policy,async()=>{calls++;return answer({},stop);}),api.QualityError);
+    assert.equal(calls,count);
+  }
+});
+test('spaced review and readiness use evidence only',()=>{
+  const row={lesson_index:4,is_correct:1,score:95,error_type:'none',created_at:'2026-01-01T00:00:00Z'};
+  assert.equal(api.planFor([],4,[4]).mastery,null);
+  const plan=api.planFor([row,row,row],4,[4,5],Date.parse('2026-01-02'));
+  assert.equal(plan.ready,true); assert.equal(plan.nextLesson,5);
+  const due=api.planFor([{...row,is_correct:0,score:20,error_type:'unit'}],4,[4,5],Date.parse('2026-01-04'));
+  assert.deepEqual(due.review,[4]); assert.equal(due.difficulty,'guided');assert.deepEqual(due.mistakes,['unit']);
+});
+test('locked lesson beyond row 200, title and OCR alone are insufficient',async()=>{
+  const catalog=Array.from({length:215},(_,i)=>({index:i+1,lessonPageName:'موضوع '+(i+1)}));
+  catalog[213].imagePath='imgs/p.png';
+  const b={entry:{r2Key:'a/',subjectPath:'x'},pack:{lessonCatalog:catalog},markdownChunks:[{index:1,title:'موضوع 1',body:quote}]};
+  const e=api.buildRerankedEvidence({bundle:b,query:'موضوع',lessonIndex:214});
+  assert.equal(e.length,1);assert.equal(e[0].kind,'csv');assert.equal(api.evidenceConfidence(e),'weak');
+  assert.equal(api.substantive('تعذر استخراج نص واضح'),false);
+  assert.equal((await api.lessonSources({LESSONS_BUCKET:{get:async()=>null}},b,catalog[213],e,true,String)).available,false);
+});
+test('cache keys separate accounts and reasoning levels',async()=>{
+  const a=await api.buildAiCacheKey({},request,'1');
+  assert.notEqual(a,await api.buildAiCacheKey({},request,'2'));
+  assert.notEqual(a,await api.buildAiCacheKey({},{...request,reasoning:'HIGH'},'1'));
+});
+
+test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini streams',async t=>{
+  // node:sqlite ships with recent Node 22+ builds. Older build images still run the pure tests.
+  const sqlite=await import('node:sqlite').catch(()=>null);
+  if(!sqlite) return t.skip('node:sqlite unavailable');
+  const db=new sqlite.DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const DB={prepare(sql){
+    const stmt=db.prepare(sql);let params=[];
+    return {bind(...xs){params=xs;return this;},async all(){return {results:stmt.all(...params)};},
+      async first(){return stmt.get(...params)??null;},async run(){return {meta:stmt.run(...params)};}};
+  }};
+  const prefix='الصف الاول ابتداىي/رياضيات/';
+  const subjectPath='الابتدائية/الصف الأول/رياضيات';
+  const files=new Map([[prefix+'book.md','### الدرس الأول\n'+quote+'\n### الدرس الثاني\nمعلومات أخرى عن الدرس الثاني'],
+    [prefix+'book.csv','رقم,الصفحة,الموضوع,الصورة\n1,8,الوحدة / الدرس الأول,\n2,9,الوحدة / الدرس الأول,imgs/p.jpg\n3,10,الدرس الثاني,']]);
+  const kv=new Map();
+  const env={DB,GEMINI_API_KEY:'test-only',AI_CACHE:{get:async k=>kv.has(k)?JSON.parse(kv.get(k)):null,put:async(k,v)=>kv.set(k,v)},
+    LESSONS_BUCKET:{list:async()=>({objects:[...files.keys()].map(key=>({key})),truncated:false}),get:async key=>files.has(key)?{text:async()=>files.get(key)}:null}};
+  await api.ensureSchema(DB);
+  db.prepare("INSERT INTO accounts(id,email,level,locked_stage,locked_class,locked_at) VALUES (?,?,?,?,?,?)")
+    .run('1','pupil@example.invalid','school','الابتدائية','الصف الأول','2026-01-01');
+  const cookie=(await api.issueSessionCookie(env,'1')).split(';')[0];
+  const post=(path,body)=>api.app.fetch(new Request('https://example.invalid/api/'+path,{method:'POST',headers:{cookie,'content-type':'application/json'},
+    body:JSON.stringify({lang:'ar',lessonIndex:1,subjectPath,...body})}),env,{waitUntil(){}});
+  const results=[answer({...valid,reply:'BAD DRAFT',blocks:[{...valid.blocks[0],formula:'2+2=5'}]}),answer(valid),answer({valid:true})];
+  const sent=[];
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    sent.push(opts.body);
+    const out=results.shift();
+    if(!out) throw Error('Unexpected network call');
+    const event={candidates:[{content:{parts:[{text:out.content}]},finishReason:out.finishReason}],usageMetadata:{promptTokenCount:12,totalTokenCount:17}};
+    return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}});
+  });
+  assert.equal((await post('chat',{message:'سؤال',lessonIndex:80})).status,400);
+  const turn=await post('chat',{message:'احسب 2+2',stream:true});
+  const stream=await turn.text();
+  assert.match(stream,/event: done/); assert.doesNotMatch(stream,/BAD DRAFT|event: delta/);
+  assert.ok([...kv.values()].every(v=>!v.includes('BAD DRAFT')));
+  const done=JSON.parse(stream.split('event: done\ndata: ')[1].split('\n')[0]);
+  assert.deepEqual(done.source.matchedLessons[0].sourcePages,[8,9]);
+  assert.equal(done.source.matchedLessons[0].sourcePdfPage,undefined);
+  assert.equal(done.usage.promptTokens,36);
+  const generation={sourceQuote:quote,problems:[{problem:'2+2',hint:'ضم المجموعتين',secondHint:'استخدم أصابعك',answer:'4'}]};
+  results.push(answer(generation),answer({valid:true}));
+  const generated=await (await post('practice',{action:'generate',count:1})).json();
+  assert.equal(generated.ok,true);assert.equal(generated.problems[0].answer,undefined);
+  const check={action:'check',question:'2+2',studentAnswer:'5',expectedAnswer:'CLIENT_KEY'};
+  results.push(answer(grade),answer({valid:true}));
+  const graded=await (await post('practice',check)).json();
+  assert.equal(graded.isCorrect,false);assert.equal(graded.learning.mastery,20);
+  assert.equal(db.prepare('SELECT expected_answer FROM practice_attempts').get().expected_answer,'4');
+  assert.ok(sent.every(s=>!s.includes('CLIENT_KEY')));
+  assert.equal((await api.learningPlan(DB,'different',subjectPath,1,[1,2])).samples,0);
+  assert.equal((await api.learningPlan(DB,'different',subjectPath,1,[1,2])).mastery,null);
+  assert.equal((await post('practice',{...check,subjectPath:'other'})).status,400);
+  results.push(answer(grade),answer({valid:true}));
+  const repeated=await (await post('practice',check)).json();
+  assert.equal(repeated.learning.samples,1);
+  const again=await (await post('practice',check)).json();
+  assert.equal(again.learning.samples,1);
+  assert.equal(sent.length,9);
+  assert.equal(results.length,0);
+});

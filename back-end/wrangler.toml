@@ -80,3 +80,6 @@ OPENROUTER_MODEL = "qwen/qwen4-35b-a3b"
 OPENROUTER_TTS_MODEL = "openai/gpt-audio-mini"
 
 # Secrets (set via `wrangler secret put`): GEMINI_API_KEY, SESSION_SECRET, WEBHOOK_SECRET, AI_GATEWAY_TOKEN
+
+[build]
+command = "npm run check"

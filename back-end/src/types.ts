@@ -116,6 +116,8 @@ export interface LessonCatalogItem {
   index: number;
   lessonPageName: string;
   sourcePdfPage?: number;
+  sourcePages?: number[];
+  imagePage?: number;
   imagePath?: string;
   imageCaption?: string;
   bookDisplayName?: string;
@@ -154,6 +156,8 @@ export interface MatchedLessonSource {
   index: number;
   lessonPageName: string;
   sourcePdfPage?: number;
+  sourcePages?: number[];
+  imagePage?: number;
   imagePath?: string;
   imageUrl?: string;
   bookDisplayName?: string;
@@ -176,6 +180,7 @@ export interface WhiteboardBlock {
     title?: string;
     labels?: string[];
     values?: number[];
+    xValues?: number[];
   };
   image_key?: string;
 }

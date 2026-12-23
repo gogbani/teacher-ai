@@ -4,10 +4,23 @@
    whenever this reports an error. */
 (function (global) {
   'use strict';
-  var current = null;
+  var current = null, queued = null;
+  function requestAudio(body) {
+    var controller = new AbortController();
+    var audio = fetch('/api/tts', {
+      method:'POST',signal:controller.signal,headers:{'content-type':'application/json'},
+      credentials:'same-origin',body:body
+    }).then(function(res){return res.ok ? res.blob() : null;}).catch(function(){return null;});
+    return {body:body,controller:controller,audio:audio};
+  }
+  function discardQueued() {
+    if (queued) queued.controller.abort();
+    queued=null;
+  }
   var failCount = 0, disabledUntil = 0;
 
   function stop() {
+    discardQueued();
     var active = current;
     current = null;
     if (!active) return;
@@ -34,13 +47,12 @@
       if (opts.onerror) opts.onerror();
       return null;
     }
-    stop();
-    var token = { audio: null, url: null, controller: new AbortController() };
-    current = token;
+    var token = { audio: null, url: null, controller: null };
 
     function fail() {
       if (current !== token) return;
       current = null;
+      discardQueued();
       failCount++;
       if (failCount >= 2) { disabledUntil = Date.now() + 10 * 60 * 1000; failCount = 0; }
       if (token.url) {
@@ -62,19 +74,19 @@
     if (!gender) {
       try { gender = window.localStorage.getItem('lysna-tutor') === 'girl' ? 'female' : 'male'; } catch (e) { gender = 'female'; }
     }
-    fetch('/api/tts', {
-      method: 'POST',
-      signal: token.controller.signal,
-      headers: { 'content-type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ text: clean, lang: opts.lang || 'ar', gender: gender }),
-    })
-      .then(function (res) {
-        if (!res.ok) throw new Error('tts ' + res.status);
-        return res.blob();
-      })
-      .then(function (blob) {
+    function bodyFor(value) {
+      return JSON.stringify({text:value.replace(/\s+/g,' ').trim(),lang:opts.lang || 'ar',gender:gender});
+    }
+    var body=bodyFor(clean);
+    var next=queued && queued.body===body ? queued : null;
+    if (next) queued=null;
+    stop();
+    current=token;
+    var active=next || requestAudio(body);
+    token.controller=active.controller;
+    active.audio.then(function(blob){
         if (current !== token) return;
+        if (!blob || !blob.size) { fail(); return; }
         token.url = URL.createObjectURL(blob);
         var audio = new Audio(token.url);
         token.audio = audio;
@@ -83,6 +95,7 @@
         audio.onplaying = function () {
           if (current !== token) return;
           failCount = 0;
+          if (opts.preload && !queued) queued = requestAudio(bodyFor(opts.preload));
           if (opts.onstart) opts.onstart();
         };
         audio.ontimeupdate = function () {

@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+
+const js = file => readFileSync('site/js/'+file+'.js','utf8');
+class Element {
+  constructor(tag) {
+    this.tag=tag;this.attrs={};this.children=[];this.classList={add(){}};
+    this.dataset={};this.style={};
+  }
+  setAttribute(key,value){this.attrs[key]=String(value);}
+  appendChild(el){this.children.push(el);el.parentNode=this;return el;}
+  all(){return [this,...this.children.flatMap(e=>e.all())];}
+}
+const document={documentElement:{dir:'rtl'},createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
+const ink={window:{},document};
+vm.runInNewContext(js('whiteboard-ink-v1').replace('window.LysnaInk = {','window.LysnaInk = { renderDiagram,'),ink);
+const draw = d=>ink.window.LysnaInk.renderDiagram(d,v=>String(v??''),true,{}).all();
+const labels = nodes=>nodes.filter(n=>n.tag==='text').map(n=>n.textContent);
+test('negative x samples on Cartesian axes are distinct from complex numbers',()=>{
+  const nodes=draw({kind:'graph',title:'المستوى الإقليدي',xValues:[-2,0,2],values:[4,0,4]});
+  const curve=nodes.find(n=>n.tag==='path' && n.attrs.class.includes('ink-blue'));
+  assert.ok(Number(/^M([\d.]+)/.exec(curve.attrs.d)[1])<180);
+  assert.match(curve.attrs.d,/L180 145/);
+  assert.ok(labels(nodes).includes('x'));
+  assert.ok(labels(draw({kind:'complex_plane',values:[-3,4]})).includes('Re'));
+});
+test('invalid graph cannot silently use sample indices',()=>{
+  assert.ok(!draw({kind:'graph',xValues:[0,1],values:[1]}).some(n=>n.tag==='svg'));
+});
+test('vector, bond, projected solid and unsupported molecule',()=>{
+  assert.ok(labels(draw({kind:'vector',values:[-2,1,3,-4]})).includes('(-2, 1) → (3, -4)'));
+  assert.equal(draw({kind:'molecule',labels:['CO2']}).filter(n=>n.tag==='path').length,4);
+  assert.equal(draw({kind:'cuboid',values:[3,4,2]}).filter(n=>n.tag==='path').length,12);
+  assert.ok(!draw({kind:'molecule',labels:['C6H6']}).some(n=>n.tag==='svg'));
+});
+test('audio preload is consumed once and stop cancels stale audio',async()=>{
+  const events=[],pending=[];
+  class Audio {
+    play(){events.push(this);this.onplaying();}
+    pause(){}
+  }
+  const context={window:{},Audio,AbortController,URL:{createObjectURL(){return 'blob:test';},revokeObjectURL(){}},
+    fetch:async(_,opts)=>{pending.push(opts);return new Response('audio');}};
+  vm.runInNewContext(js('tts-gemini-v1'),context);
+  const player=context.window.LysnaGeminiTts;
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  player.speak('eins',{lang:'de',preload:'zwei'});
+  await tick();assert.equal(pending.length,2);events[0].onended();
+  player.speak('zwei',{lang:'de',preload:'drei'});
+  await tick();assert.equal(pending.length,3);
+  assert.equal(JSON.parse(pending[2].body).lang,'de');
+  player.stop();assert.equal(pending[2].signal.aborted,true);assert.equal(pending[1].signal.aborted,true);
+});
+test('UTF-8 SSE split inside a character displays only the approved reply',async()=>{
+  const wire=new TextEncoder().encode('event: status\ndata: {"phase":"generating"}\n\nevent: reply\ndata: {"text":"أهلاً"}\n\nevent: done\ndata: {"ok":true,"reply":"أهلاً"}\n\n');
+  const ctx={window:{},TextDecoder,fetch:async()=>new Response(new ReadableStream({start(c){
+    for (const byte of wire) c.enqueue(Uint8Array.of(byte));c.close();
+  }}),{headers:{'content-type':'text/event-stream'}})};
+  vm.runInNewContext(js('api-client-v2'),ctx);
+  const received=[];
+  const result=await ctx.window.LysnaApi.sendChat({},undefined,{onReply:e=>received.push(e.text)});
+  assert.deepEqual(received,['أهلاً']);assert.equal(result.data.reply,'أهلاً');
+});
+test('practice gives two hints locally, then grades each submitted line',async()=>{
+  const board=js('chat-settings-board-v7'),calls=[];
+  const context={AbortController,sessionState:{subjectPath:'book',lessonIndex:4},narrationCopy:a=>a,lang:()=> 'ar',
+    window:{LysnaApi:{practice:async data=>{
+      calls.push(data);
+      return {ok:true,data:{ok:true,source:{lessonPageName:'الجمع'},lessonIndex:4,
+        reviewQueue:[3,2],problems:[{problem:'2+2',hint:'أ',secondHint:'ب'}],feedback:'صحيح',steps:[{status:'correct',feedback:'جيد'}],score:100}};
+    }}}};
+  vm.runInNewContext(board.slice(board.indexOf('  var drill ='),board.indexOf('  function dispatchAiChat(')),context);
+  const send=message=>context.runDrill({...context.sessionState,message,lang:'ar'});
+  assert.match((await send('اختبرني')).data.reply,/2\+2/);
+  assert.equal((await send('تلميح')).data.reply,'أ');assert.equal((await send('تلميح')).data.reply,'ب');
+  assert.equal(calls.length,1);
+  assert.match((await send('2+2\n4')).data.reply,/100\/100/);
+  assert.equal(calls[1].studentSteps.length,2);assert.equal(calls[1].expectedAnswer,undefined);
+  await send('مراجعة تراكمية');assert.equal(calls[2].cumulative,true);
+  await send('التالي');assert.equal(calls[3].lessonIndex,3);
+  await send('التالي');assert.equal(calls[4].lessonIndex,2);
+});

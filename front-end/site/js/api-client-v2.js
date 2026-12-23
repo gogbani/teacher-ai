@@ -181,8 +181,8 @@
     startLesson: function (payload, signal, handlers) {
       return postTutorStream('/api/lesson', payload, signal, handlers);
     },
-    practice: function (payload) {
-      return postJson('/api/practice', payload);
+    practice: function (payload, signal) {
+      return postJson('/api/practice', payload, signal);
     }
   };
 })();

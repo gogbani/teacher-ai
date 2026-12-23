@@ -39,6 +39,7 @@ interface Candidate {
   page?: number;
   imagePath?: string;
   semantic: number;
+  keyword: number;
 }
 
 const RRF_K = 60;
@@ -101,52 +102,23 @@ function maxOf(values: number[]): number {
   return values.reduce((m, v) => (v > m ? v : m), 0) || 1;
 }
 
-/** Resolve the CSV catalogue row that best explains a piece of text. */
-function matchCatalog(
-  bundle: LoadedSubjectBundle | null,
-  text: string,
-  titleHint?: string,
-): { title: string; page?: number; imagePath?: string } | null {
+// A page must come from a unique catalogue mapping. A similarity score
+// only ranks text, it cannot establish provenance.
+function matchCatalog(bundle: LoadedSubjectBundle | null, title: string) {
   const catalog = bundle?.pack.lessonCatalog || [];
-  if (!catalog.length) return null;
-  const hint = normalizeText(titleHint || '');
-  if (hint) {
-    const exact = catalog.find((c) => normalizeText(c.lessonPageName) === hint);
-    if (exact) {
-      return {
-        title: exact.lessonPageName,
-        page: exact.sourcePdfPage,
-        imagePath: exact.imagePath,
-      };
-    }
-    /* Titles such as "درس صفحة 12" carry the page number directly: use it
-       instead of guessing from text similarity. */
-    const pageMatch = hint.match(/صفحه\s*(\d+)|pdf\s*(\d+)/);
-    const pageNum = pageMatch ? Number(pageMatch[1] || pageMatch[2]) : 0;
-    if (pageNum > 0) {
-      const byPage = catalog.find((c) => Number(c.sourcePdfPage) === pageNum);
-      if (byPage) {
-        return {
-          title: byPage.lessonPageName,
-          page: byPage.sourcePdfPage,
-          imagePath: byPage.imagePath,
-        };
-      }
-    }
-  }
-  let best: { item: (typeof catalog)[number]; score: number } | null = null;
-  const sample = text.slice(0, 1500);
-  for (const item of catalog) {
-    const s = scoreTextMatch(item.lessonPageName, sample);
-    if (s > 0.6 && (!best || s > best.score)) best = { item, score: s };
-  }
-  return best
-    ? {
-        title: best.item.lessonPageName,
-        page: best.item.sourcePdfPage,
-        imagePath: best.item.imagePath,
-      }
-    : null;
+  const hint = normalizeText(title);
+  if (!hint) return;
+  const exact = catalog.filter(item=> normalizeText(item.lessonPageName)===hint);
+  if (exact.length===1) return exact[0];
+  const page = /^(?:درس )?(?:صفحه|صفحة|pdf|page)\s*(\d+)$/.exec(hint);
+  const hits = catalog.filter(item=>page ? item.sourcePages?.includes(Number(page[1])) || item.sourcePdfPage===Number(page[1])
+    : normalizeText(item.lessonPageName.split('/').pop() || '')===hint);
+  if (hits.length===1) return hits[0];
+}
+
+export function substantive(s: string) {
+  const prose = s.replace(/!\[[^\]]*\]\([^)]*\)|https?:\/\/\S+|`?imgs\/\S+|رقم الصفحة في المصدر:\s*\d+/g,'').trim();
+  return !isOcrPlaceholderText(s) && (prose.match(/[\p{L}\p{N}]/gu)?.length || 0) >= 8;
 }
 
 /**
@@ -163,57 +135,51 @@ export function buildRerankedEvidence(options: {
   const { query, vectorChunks, bundle, lessonIndex } = options;
   const topK = options.topK ?? 6;
   const q = expandStudentQuery(query);
-  if (!q.tokens.length && !(vectorChunks || []).length) return [];
-
+  const catalog = bundle?.pack.lessonCatalog ?? [];
+  const selected = catalog.find(l=>l.index===lessonIndex);
+  if (lessonIndex && !selected) return [];
   const candidates: Candidate[] = [];
+  const lockedBodies: string[] = [];
+  const source = bundle?.entry.r2Key || '';
+  const pageOf = (item?: typeof selected) => item?.sourcePages && item.sourcePages.length>1 ? undefined : item?.sourcePdfPage;
 
-  for (const [i, chunk] of (vectorChunks || []).entries()) {
-    const hit = matchCatalog(bundle, chunk.text, chunk.subject);
-    candidates.push({
-      id: `v:${chunk.id}`,
-      kind: 'vector',
-      text: chunk.text,
-      source: chunk.filePath || chunk.source,
-      lessonTitle: hit?.title || chunk.subject || '',
-      page: hit?.page,
-      imagePath: hit?.imagePath,
-      semantic: Number(chunk.score) || 0,
-    });
-    if (i >= 20) break;
+  for (const [i,chunk] of (bundle?.markdownChunks || []).entries()) {
+    const hit=matchCatalog(bundle,chunk.title);
+    if ((selected && hit !== selected) || !substantive(chunk.body)) continue;
+    const section = chunk.body.split(/\n(?=##\s)/)[0];
+    lockedBodies.push(section);
+    const parts = section.match(/[\s\S]{1,1500}/g) || [];
+    for (const [part,body] of parts.entries()) {
+      if (!substantive(body)) continue;
+      candidates.push({id:'m:'+i+':'+part,kind:'lesson',text:body, source,
+        lessonTitle:hit?.lessonPageName || chunk.title, page:pageOf(hit),imagePath:hit?.imagePath,semantic:0,keyword:0});
+    }
   }
-
-  for (const chunk of bundle?.markdownChunks || []) {
-    const hit = matchCatalog(bundle, chunk.body, chunk.title);
-    candidates.push({
-      id: `m:${chunk.index}`,
-      kind: 'lesson',
-      text: `${chunk.title}\n${chunk.body.slice(0, 2200)}`,
-      source: bundle?.entry.r2Key || '',
-      lessonTitle: hit?.title || chunk.title,
-      page: hit?.page,
-      imagePath: hit?.imagePath,
-      semantic: 0,
-    });
+  if (selected && !lockedBodies.length && substantive(selected.lessonBodyText || '')) {
+    lockedBodies.push(selected.lessonBodyText!);
+    candidates.push({id:'l:'+selected.index,kind:'lesson',text:selected.lessonBodyText!,source,
+      lessonTitle:selected.lessonPageName,page:pageOf(selected),imagePath:selected.imagePath,semantic:0,keyword:0});
   }
-
-  for (const item of (bundle?.pack.lessonCatalog || []).slice(0, 200)) {
-    candidates.push({
-      id: `c:${item.index}`,
-      kind: 'csv',
-      text: item.lessonPageName,
-      source: bundle?.entry.r2Key || '',
-      lessonTitle: item.lessonPageName,
-      page: item.sourcePdfPage,
-      imagePath: item.imagePath,
-      semantic: 0,
-    });
+  for (const chunk of (vectorChunks || []).slice(0,20)) {
+    if (!bundle || chunk.subjectPath!==bundle.entry.subjectPath || /\.csv$/i.test(chunk.filePath) ||
+        !chunk.filePath.startsWith(source.replace(/\/+$/,'')+'/') || !substantive(chunk.text)) continue;
+    if (selected && !lockedBodies.some(body=>body.includes(chunk.text.trim()))) continue;
+    candidates.push({id:'v:'+chunk.id,kind:'vector',text:chunk.text,source:chunk.filePath,
+      lessonTitle:selected?.lessonPageName || chunk.subject, page:pageOf(selected),
+      imagePath:selected?.imagePath,semantic:Number(chunk.score)||0,keyword:0});
+  }
+  // Titles and image paths are locators only. They never count as prose.
+  for (const item of selected ? [selected] : catalog) {
+    if (!item.imagePath) continue;
+    candidates.push({id:'c:'+item.index,kind:'csv',text:item.lessonPageName,source,
+      lessonTitle:item.lessonPageName,page:item.imagePage || pageOf(item),imagePath:item.imagePath,semantic:0,keyword:0});
   }
 
   if (!candidates.length) return [];
 
-  const keyword = bm25Scores(q.tokens, candidates.map((c) => c.text));
+  const keyword = bm25Scores(q.tokens.slice(0,48), candidates.map((c) => c.text));
   keyword.forEach((s, i) => {
-    candidates[i].keyword = s;
+    candidates[i].keyword = s + (selected && candidates[i].kind === 'lesson' ? 0.25 : 0);
   });
 
   const semanticRanking = [...candidates]
@@ -232,7 +198,7 @@ export function buildRerankedEvidence(options: {
   const needle = normalizeText(q.canonical);
 
   const scored = candidates
-    .filter((c) => c.semantic > 0 || c.keyword > 0)
+    .filter((c) => c.semantic > 0 || c.keyword > 0 || Boolean(selected))
     .map((c) => {
       const semN = c.semantic / semMax;
       const kwN = c.keyword / kwMax;
@@ -244,7 +210,7 @@ export function buildRerankedEvidence(options: {
       boost += Math.min(0.1, titleScore / 50);
       if (typeof lessonIndex === 'number' && lessonIndex > 0 && c.kind === 'csv') {
         const idx = Number(c.id.slice(2));
-        if (Math.abs(idx - lessonIndex) <= 1) boost += 0.1;
+        if (idx === lessonIndex) boost += 0.1;
       }
       const penalty = isOcrPlaceholderText(c.text) ? 1 : 0;
 
@@ -270,10 +236,10 @@ export function buildRerankedEvidence(options: {
   const perSource = new Map<string, number>();
   const out: EvidenceItem[] = [];
   for (const item of scored) {
-    const fingerprint = normalizeText(item.text).slice(0, 140);
+    const fingerprint = item.text.normalize('NFKC').replace(/\s+/g,' ').trim().slice(0, 200);
     if (!fingerprint || seen.has(fingerprint)) continue;
     const sourceCount = perSource.get(item.source) || 0;
-    if (sourceCount >= 3) continue;
+    if (sourceCount >= (selected ? topK : 3)) continue;
     seen.add(fingerprint);
     perSource.set(item.source, sourceCount + 1);
     out.push(item);
@@ -284,6 +250,7 @@ export function buildRerankedEvidence(options: {
 
 /** Confidence label for the evidence set (used by the prompt coverage rules). */
 export function evidenceConfidence(evidence: EvidenceItem[]): 'strong' | 'partial' | 'weak' {
+  evidence = evidence.filter(e => e.kind !== 'csv' && substantive(e.text));
   if (!evidence.length) return 'weak';
   const best = evidence[0].finalScore;
   if (best >= 0.75 && evidence.length >= 2) return 'strong';

@@ -94,6 +94,8 @@ CREATE TABLE IF NOT EXISTS practice_attempts (
   created_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS practice_by_student_book ON practice_attempts(student_id,subject_path,created_at);
+
 CREATE TABLE IF NOT EXISTS ai_usage_logs (
   id TEXT PRIMARY KEY,
   session_id TEXT,
@@ -196,6 +198,9 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       }
       /* Additive columns for DBs created before curriculum lock / account link. */
       const alters = [
+        'ALTER TABLE practice_attempts ADD COLUMN lesson_index INTEGER',
+        'ALTER TABLE practice_attempts ADD COLUMN score INTEGER',
+        'ALTER TABLE practice_attempts ADD COLUMN error_type TEXT',
         'ALTER TABLE accounts ADD COLUMN password_hash TEXT',
         'ALTER TABLE accounts ADD COLUMN level TEXT',
         'ALTER TABLE accounts ADD COLUMN locked_stage TEXT',
@@ -211,8 +216,8 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       for (const sql of alters) {
         try {
           await db.prepare(sql).run();
-        } catch {
-          /* column already exists */
+        } catch (error) {
+          if (!/duplicate column name/i.test(String(error))) throw error;
         }
       }
     })().catch((err) => {
@@ -414,7 +419,7 @@ export async function updateSessionTitle(
 ): Promise<void> {
   if (!title.trim()) return;
   await db
-    .prepare('UPDATE sessions SET title = ?, updated_at = ? WHERE id = ? AND (title IS NULL OR title = "")')
+    .prepare("UPDATE sessions SET title = ?, updated_at = ? WHERE id = ? AND (title IS NULL OR title = '')")
     .bind(title.trim().slice(0, 140), new Date().toISOString(), sessionId)
     .run();
 }
@@ -539,13 +544,16 @@ export async function recordPracticeAttempt(
     question: string;
     studentAnswer?: string;
     expectedAnswer?: string;
+    lessonIndex: number;
+    score: number;
+    errorType: string;
     isCorrect?: boolean;
     feedback?: string;
   },
 ): Promise<void> {
   await db
     .prepare(
-      'INSERT INTO practice_attempts (id, session_id, student_id, subject_path, question, student_answer, expected_answer, is_correct, feedback, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO practice_attempts (id, session_id, student_id, subject_path, question, student_answer, expected_answer, is_correct, feedback, lesson_index, score, error_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     .bind(
       crypto.randomUUID(),
@@ -557,6 +565,9 @@ export async function recordPracticeAttempt(
       input.expectedAnswer || '',
       input.isCorrect ? 1 : 0,
       input.feedback || '',
+      input.lessonIndex,
+      input.score,
+      input.errorType,
       new Date().toISOString(),
     )
     .run();

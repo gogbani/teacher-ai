@@ -9,8 +9,9 @@
     "deploy": "npm run vendor:katex && wrangler deploy",
     "deploy:dry": "npm run vendor:katex && wrangler deploy --dry-run",
     "types": "wrangler types",
-    "check": "tsc --noEmit && node --check site/js/whiteboard-ink-v1.js && node --check site/js/chat-settings-board-v7.js && node --check site/js/tts-gemini-v1.js",
-    "vendor:katex": "node -e \"const fs=require('node:fs');fs.mkdirSync('site/vendor/katex',{recursive:true});for(const f of ['katex.min.js','katex.min.css','fonts'])fs.cpSync('node_modules/katex/dist/'+f,'site/vendor/katex/'+f,{recursive:true})\""
+    "check": "tsc --noEmit && node --check site/js/whiteboard-ink-v1.js && node --check site/js/chat-settings-board-v7.js && node --check site/js/tts-gemini-v1.js && node --check site/js/api-client-v2.js && npm test",
+    "vendor:katex": "node -e \"const fs=require('node:fs');fs.mkdirSync('site/vendor/katex',{recursive:true});for(const f of ['katex.min.js','katex.min.css','fonts'])fs.cpSync('node_modules/katex/dist/'+f,'site/vendor/katex/'+f,{recursive:true})\"",
+    "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20251210.0",

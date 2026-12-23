@@ -11,10 +11,12 @@
  * stored completion without calling Gemini at all → zero AI tokens.
  */
 import type { Env } from '../types';
-import { callGemini, type AiCompletionResult } from './gemini';
+import type { callGemini, AiCompletionResult } from './gemini';
+
+import { qualityInstruction, validate, verifiedCompletion, type QualityPolicy } from './quality';
 
 /** Bump when the prompt/response shape changes so old entries stop matching. */
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const KV_TTL_SECONDS = 60 * 60 * 24 * 30;
 /** Tiny prompts are cheap; caching them adds noise. */
 const MIN_CACHEABLE_CHARS = 200;
@@ -33,10 +35,12 @@ export interface AiCacheRequest {
   groundedCurriculum?: boolean;
   /** Model order chosen for this turn (difficulty routing); part of the key. */
   modelPreference?: string[];
+  reasoning?: string;
 }
 
 export interface AiCacheContext {
   endpoint: string;
+  quality: QualityPolicy;
   sessionId?: string | null;
   subjectPath?: string | null;
   /** Account that caused the call; scopes the R2 archive for deletion. */
@@ -82,6 +86,7 @@ export async function buildAiCacheKey(env: Env, request: AiCacheRequest, account
     temperature: request.temperature ?? null,
     grounded: request.groundedCurriculum !== false,
     modelPreference: request.modelPreference ?? null,
+    reasoning: request.reasoning ?? env.GEMINI_THINKING_LEVEL,
   });
   return sha256Hex(canonical);
 }
@@ -237,16 +242,19 @@ export async function callGeminiCached(
   params: Parameters<typeof callGemini>[1],
   context: AiCacheContext,
 ): Promise<CachedAiCompletion> {
+  const policy = context.quality;
+  params = { ...params, systemPrompt: params.systemPrompt + '\n' + qualityInstruction(policy) };
   const cacheable =
     params.systemPrompt.length + params.userTextPrompt.length >= MIN_CACHEABLE_CHARS;
   if (!cacheable) {
-    const result = await callGemini(env, params);
+    const result = await verifiedCompletion(env, params, policy);
+    params.onChunk?.(result.content, result.content);
     return { ...result, cached: false };
   }
 
-  const cacheKey = await buildAiCacheKey(env, params, context.accountId);
+  const cacheKey = await buildAiCacheKey(env, params, JSON.stringify([context.accountId,context.subjectPath,policy.kind,policy.review,policy.finalRequired,policy.steps]));
   const cached = await readCachedCompletion(env, cacheKey);
-  if (cached) {
+  if (cached && !validate(cached.content, policy)) {
     /* Replay the whole answer as one chunk; the chat SSE handler parses it fine. */
     params.onChunk?.(cached.content, cached.content);
     return { ...cached, cached: true };
@@ -257,14 +265,12 @@ export async function callGeminiCached(
   if (pending) {
     const shared = await pending;
     params.onChunk?.(shared.content, shared.content);
-    return shared;
+    return { ...shared, cached:true, promptTokens:0, completionTokens:0 };
   }
 
   const task = (async (): Promise<CachedAiCompletion> => {
-    const result = await callGemini(env, params);
-    let valid = false;
-    try { const parsed = JSON.parse(result.content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); valid = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed); } catch { /* never cache incomplete JSON */ }
-    if (valid) await saveAiCompletion(env, {
+    const result = await verifiedCompletion(env, params, policy);
+    await saveAiCompletion(env, {
       cacheKey,
       request: params,
       result,
@@ -273,6 +279,7 @@ export async function callGeminiCached(
       subjectPath: context.subjectPath,
       accountId: context.accountId,
     });
+    params.onChunk?.(result.content, result.content);
     return { ...result, cached: false };
   })();
   inFlight.set(cacheKey, task);

@@ -224,6 +224,7 @@
     menu.addEventListener('click', function (e) { e.stopPropagation(); });
     sel.querySelectorAll('.lang-option').forEach(function (opt, i) {
       opt.addEventListener('click', function () {
+        resetDrill();
         tutorMode = Number(opt.getAttribute('data-mode') || i);
         sel.querySelectorAll('.lang-option').forEach(function (o) { o.classList.remove('is-active'); });
         opt.classList.add('is-active');
@@ -271,6 +272,7 @@
     if (e.key === 'Escape' && !side.hidden && app.classList.contains('is-board-drawer') && !sideSettingsView.open) { closeSide(); }
   });
   function leaveBoardForSessionChange() {
+    resetDrill();
     boardSessionToken++;
     resetBoardStartRequest();
     resetFollowUp();
@@ -492,7 +494,7 @@
       var meta = document.createElement('small');
       meta.className = 'msg-source-meta';
       meta.textContent = (sheetData.source.subjectPath ? sheetData.source.subjectPath + ' · ' : '')
-        + l.lessonPageName + (l.sourcePdfPage ? ' (ص.' + l.sourcePdfPage + ')' : '');
+        + l.lessonPageName + pageLabel(l);
       div.appendChild(meta);
     }
     if (sheetData) {
@@ -527,6 +529,95 @@
       illustrationPrompt: data.illustration_prompt || undefined,
       source: data.source || null
     };
+  }
+
+  // One active problem per lesson. The server chooses the source and grades
+  // independently. The board's existing queue calls us only after narration.
+  var drill = null, drillRequest = null, reviewQueue = [], reviewZone = '';
+  function resetDrill() {
+    if (drillRequest) drillRequest.abort();
+    drillRequest = drill = null;
+    reviewQueue=[];
+    reviewZone='';
+  }
+  function drillZone() {
+    return JSON.stringify([sessionState.sessionId,sessionState.subjectPath,sessionState.lessonIndex]);
+  }
+  async function runDrill(payload, signal) {
+    var zone = drillZone();
+    if ((drill && drill.zone !== zone) || (reviewZone && reviewZone!==zone)) resetDrill();
+    if (drillRequest) return {ok:false,data:{error:narrationCopy('انتظر تصحيح المحاولة الحالية.','Wait for your current exercise.','Bitte warte auf die Auswertung.')}};
+    var text = payload.message.trim();
+    var review = /^(?:مراجعة تراكمية|مراجعه تراكميه|اختبار تراكمي|تراكمي|review|wiederholung)[.!؟]?$/i.test(text);
+    var next = /^(?:التالي|سؤال جديد|تمرين جديد|next|weiter)[.!؟]?$/i.test(text);
+    function respond(lines, source) {
+      var label = source.lessonPageName;
+      return {ok:true,data:{ok:true,title:label,reply:lines.join('\n'),steps:lines,
+        source:{subjectPath:payload.subjectPath,matchedLessons:[source]},
+        blocks:lines.map(function(line,i){return {type:'text',text:line,speech:line,column:1,order:i+1};})}};
+    }
+    if (drill && /^(?:تلميح|لمحلي|ساعدني|hint|tipp)[.!؟]?$/i.test(text)) {
+      var hint = [drill.problem.hint,drill.problem.secondHint][drill.hints];
+      if (hint) drill.hints++;
+      return respond([hint || narrationCopy('جرّب أول خطوة حتى أصحّحها لك.','Try the first step for feedback.','Versuche den ersten Schritt.')],drill.source);
+    }
+    var current = next || review ? null : drill;
+    var queuedLesson = next && reviewQueue.length ? reviewQueue[0] : null;
+    var controller = drillRequest = new AbortController();
+    function abort() { controller.abort(); }
+    if (signal) signal.addEventListener('abort',abort,{once:true});
+    try {
+      var data = {sessionId:payload.sessionId,subjectPath:payload.subjectPath,lang:payload.lang,
+        action:current?'check':'generate',count:1,lessonIndex:current?current.lesson:(queuedLesson || payload.lessonIndex),
+        cumulative:review,focus:review||next?'':text};
+      if (current) {
+        data.question = current.problem.problem;
+        data.studentAnswer = text;
+        data.studentSteps = text.split(/\n+/).map(function(s){return s.trim();}).filter(Boolean);
+        if (data.studentSteps.length < 2) delete data.studentSteps;
+        delete data.focus;
+      }
+      var response = await window.LysnaApi.practice(data,controller.signal);
+      if (zone!==drillZone() || controller.signal.aborted || drillRequest!==controller) return {stale:true};
+      if (!response || !response.ok || !response.data || !response.data.ok) return response;
+      var result = response.data;
+      if (!current) {
+        if (queuedLesson) reviewQueue.shift();
+        else reviewQueue = review && Array.isArray(result.reviewQueue) ? result.reviewQueue.slice(0,4) : [];
+        reviewZone=zone;
+        drill = {zone:zone,lesson:result.lessonIndex,source:result.source,problem:result.problems[0],hints:0};
+        return respond([drill.problem.problem,narrationCopy(
+          'أرسل الحل، واكتب كل خطوة بسطر. للتلميح اكتب «تلميح» ولتغيير السؤال اكتب «التالي».',
+          'Send your solution, one step per line. Type “hint” or “next”.',
+          'Schreibe jeden Schritt in eine Zeile. Sende „Tipp“ oder „weiter“.')],drill.source);
+      }
+      drill = null;
+      var lines = [String(result.score)+'/100 · '+result.feedback];
+      result.steps.forEach(function(s,i) {
+        lines.push((i+1)+'. '+s.feedback+(s.status!=='correct' && s.fix?' — '+s.fix:''));
+      });
+      if (!result.isCorrect && result.correctAnswer) lines.push(result.correctAnswer);
+      if (reviewQueue.length) lines.push(narrationCopy('دروس متبقية في المراجعة','Review lessons left','Verbleibende Lektionen')+' · '+reviewQueue.length);
+      if (result.nextTopic) lines.push(narrationCopy('المقترح للدراسة','Suggested lesson','Empfohlene Lektion')+' · '+result.nextTopic);
+      if (result.learning && result.learning.reviewAt) {
+        lines.push(narrationCopy('موعد المراجعة','Review on','Wiederholen am')+' · '+
+          new Date(result.learning.reviewAt).toLocaleDateString(lang(),{timeZone:'Asia/Baghdad'}));
+      }
+      lines.push(narrationCopy('اكتب «التالي» لتمرين آخر أو «مراجعة تراكمية» لدروس حان موعدها.',
+        'Type “next” for another problem or “review” for due lessons.','Sende „weiter“ oder „Wiederholung“.'));
+      return respond(lines,result.source);
+    } finally {
+      if (signal) signal.removeEventListener('abort',abort);
+      if (drillRequest===controller) drillRequest=null;
+    }
+  }
+
+  function pageLabel(lesson) {
+    var pages = lesson && lesson.sourcePages;
+    if (!Array.isArray(pages) || !pages.length) return lesson && lesson.sourcePdfPage ? ' (ص.'+lesson.sourcePdfPage+')' : '';
+    var continuous = pages.every(function(n,i){return n===pages[0]+i;});
+    var range = pages.length>1 && continuous ? pages[0]+'–'+pages[pages.length-1] : pages.join('، ');
+    return ' (ص.'+range+')';
   }
 
   function dispatchAiChat(text, opts) {
@@ -604,6 +695,9 @@
     }
 
     Promise.resolve().then(function () {
+      if (payload.mode===2 && !payload.imageDataUrl && !payload.fileText && window.LysnaApi.practice) {
+        return runDrill(payload,opts.signal);
+      }
       return window.LysnaApi.sendChat(payload, opts.signal, {
         onMeta: function (meta) {
           if (meta && meta.sessionId) sessionState.sessionId = meta.sessionId;
@@ -616,6 +710,7 @@
     }).then(function (res) {
       cancelLiveFrame();
       if (typing) { typing.remove(); typing = null; }
+      if (res && res.stale) { if (opts.onComplete) opts.onComplete(false); return; }
       /* An abandoned board response must not update the newly selected session. */
       if (onBoard && (boardToken !== boardSessionToken || (opts.signal && opts.signal.aborted))) { return; }
       if (res && res.ok && res.data && res.data.ok) {
@@ -640,7 +735,7 @@
             var meta = document.createElement('small');
             meta.className = 'msg-source-meta';
             meta.textContent = (sheetData.source.subjectPath ? sheetData.source.subjectPath + ' · ' : '')
-              + l.lessonPageName + (l.sourcePdfPage ? ' (ص.' + l.sourcePdfPage + ')' : '');
+              + l.lessonPageName + pageLabel(l);
             liveMsg.appendChild(meta);
           }
           if (sheetData) {
@@ -759,7 +854,7 @@
       boardStartWait = setTimeout(function () {
         resetBoardStartRequest();
         showBoardStartStatus('timeout');
-      }, 90000);
+      }, 150000);
       dispatchAiChat(promptLabel, {
         onBoard: true,
         imageDataUrl: imgData,
@@ -1320,13 +1415,15 @@
         var sp = document.createElement('span');
         sp.className = 'wb-meta-chip';
         var lessonInfo = data.source.matchedLessons && data.source.matchedLessons[0];
-        sp.textContent = data.source.subjectPath + (lessonInfo && lessonInfo.sourcePdfPage ? ' · ص.' + lessonInfo.sourcePdfPage : '');
+        sp.textContent = data.source.subjectPath + pageLabel(lessonInfo);
         sheetMetaChips.appendChild(sp);
       }
       if (data.source.pdfUrl) {
         var pdfA = document.createElement('a');
         pdfA.className = 'wb-meta-chip is-pdf';
-        pdfA.href = data.source.pdfUrl;
+        var pages = lessonInfo && lessonInfo.sourcePages;
+        var targetPage = lessonInfo && (lessonInfo.sourcePdfPage || (pages && pages[0]));
+        pdfA.href = data.source.pdfUrl + (targetPage ? '#page='+targetPage : '');
         pdfA.target = '_blank';
         pdfA.rel = 'noopener';
         pdfA.textContent = T('chat.wbOpenPdf');
@@ -1350,7 +1447,7 @@
     var matchedImgAlt = (matchedLesson && matchedLesson.lessonPageName) || 'Textbook page';
     if (wbRail) {
       if (matchedImgUrl) {
-        wbRail.appendChild(buildRailCard('img', matchedImgUrl, matchedImgAlt, T('chat.wbBookPage'), 'is-page'));
+        wbRail.appendChild(buildRailCard('img', matchedImgUrl, matchedImgAlt, T('chat.wbBookPage')+(matchedLesson.imagePage?' · ص.'+matchedLesson.imagePage:''), 'is-page'));
       }
       if (data.illustrationUrl) {
         wbRail.appendChild(buildRailCard('img', data.illustrationUrl, narrationCopy('صورة توضيحية', 'Explanatory image', 'Erklärbild'), narrationCopy('شرح مرئي', 'Visual explain', 'Visuell erklärt'), 'is-ai'));
@@ -1534,6 +1631,9 @@
     if (!remaining) { finishCue(); return; }
     var split = remaining.match(/^.{24,100}?[.!?؟؛،,:](?:\s+|$)/u) || remaining.match(/^.{1,100}\s+/u);
     var segment = remaining.length > 100 ? (split ? split[0] : Array.from(remaining).slice(0,100).join('')) : remaining;
+    var nextText = remaining.slice(segment.length).trimStart();
+    var nextSplit = nextText.match(/^.{24,100}?[.!?؟؛،,:](?:\s+|$)/u) || nextText.match(/^.{1,100}\s+/u);
+    var preload = nextText.length>100 ? (nextSplit ? nextSplit[0] : Array.from(nextText).slice(0,100).join('')) : nextText;
     var baseTo = (start + segment.length) / cue.text.length;
     var target = Math.min(0.98, baseTo - 0.02);
     var duration = cueDuration(segment, null);
@@ -1604,6 +1704,7 @@
       var ttsToken = {};
       narrationAudioToken = ttsToken;
       window.LysnaGeminiTts.speak(segment.trim(), {
+        preload:preload,
         volume: volume,
         lang: lang(),
         onstart: function() {
@@ -1635,6 +1736,7 @@
           speakWithBrowser();
         }
       });
+      if (narrationAudioToken !== ttsToken) return;
       setNarrationState('starting');
       narrationStartWatch = setTimeout(function() {
         if (narrationAudioToken === ttsToken && narrationState === 'starting') {
@@ -2202,7 +2304,7 @@
       controller.abort();
       boardQueueBlocked = true;
       paintFollowUp('timeout');
-    }, 90000);
+    }, 150000);
     dispatchAiChat(question, {
       queuedBoardDispatch: true,
       onBoard: true,
@@ -2863,6 +2965,8 @@
       showToast(T('chat.pickLessonRequired'));
       return;
     }
+    resetDrill();
+    if (selSubj.subjectPath !== sessionState.subjectPath || chosenLessonIdx !== sessionState.lessonIndex) sessionState.sessionId=null;
     var topicName = (typed || '').trim() || sessionState.lessonTopic || selSubj.subject;
     sessionState.subjectPath = selSubj.subjectPath || '';
     sessionState.subject = selSubj.subject || '';
@@ -2875,6 +2979,11 @@
     closeBooks();
 
     var onBoard = where === 'board';
+    if (tutorMode===2 && window.LysnaApi && window.LysnaApi.practice) {
+      if (!onBoard) addMsg('user',topicName);
+      dispatchAiChat(topicName, {onBoard:onBoard});
+      return;
+    }
     var userPrompt = T('chat.lessonUser').replace('{topic}', topicName);
     var typing = null;
     if (!onBoard) {
@@ -2931,6 +3040,13 @@
         var finalReply = res.data.reply || T('chat.lessonReply').replace('{topic}', topicName);
         if (liveMsg) {
           liveMsg.textContent = sanitizeTutorText(finalReply) || '';
+          var source = sheetData.source && sheetData.source.matchedLessons && sheetData.source.matchedLessons[0];
+          if (source) {
+            var tag = document.createElement('small');
+            tag.className='msg-source-meta';
+            tag.textContent=source.lessonPageName+pageLabel(source);
+            liveMsg.appendChild(tag);
+          }
           if (sheetData) {
             var b = document.createElement('button');
             b.type = 'button';

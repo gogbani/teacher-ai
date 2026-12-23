@@ -60,7 +60,7 @@
     if (!diagram || typeof diagram !== 'object') return null;
     var kind = diagram.kind;
     var labels = Array.isArray(diagram.labels) ? diagram.labels.slice(0, 15).map(clean) : [];
-    var values = Array.isArray(diagram.values) ? diagram.values.slice(0, 12) : [];
+    var values = Array.isArray(diagram.values) ? diagram.values.slice(0, kind==='graph' ? 60 : 12) : [];
     var title = clean(diagram.title);
     var figure = html('figure', 'ink-diagram ink-diagram-' + (['flow','route','clock','triangle','atom','number_line','cell','pie_chart','graph','bar','bar_chart','line','line_chart','plot'].indexOf(kind) >= 0 ? kind : 'chart'));
     if (title) figure.appendChild(beat(html('figcaption', 'ink-heading', title), 'write', 1.2));
@@ -174,15 +174,69 @@
           path(svg, 'M219 ' + (37 + i * 24) + ' q6 -3 11 0 q-5 6 -11 2 Z', palette[i % 4], .4, 1.5);
         }
       });
-    } else if (kind === 'graph' || kind === 'plot' || kind === 'complex_plane') {
-      var complex = kind === 'complex_plane' || /complex|imaginary|argand|خيالي|تخيلي|مركب|إقليدي|اقليدي/i.test([title].concat(labels).join(' '));
+    } else if (kind === 'molecule') {
+      // Limited to known connectivity. These are bond diagrams, not scale models.
+      var formula = (labels[0] || '').normalize('NFKC').replace(/\s/g,'');
+      var molecules = {
+        H2O: [['H',102,145],['O',180,85],['H',258,145]],
+        CO2: [['O',82,110],['C',180,110],['O',278,110]],
+        H2: [['H',120,110],['H',240,110]],
+        O2: [['O',120,110],['O',240,110]]
+      };
+      if (!Object.prototype.hasOwnProperty.call(molecules,formula)) return diagramFallback(figure,labels);
+      var atoms = molecules[formula];
+      svg = canvas(360,215,figure);
+      atoms.forEach(function(a,i) {
+        if (i>0) {
+          var prev=atoms[i-1], theta=Math.atan2(a[2]-prev[2],a[1]-prev[1]);
+          var dx=24*Math.cos(theta),dy=24*Math.sin(theta);
+          (formula==='O2'||formula==='CO2' ? [-4,4] : [0]).forEach(function(offset) {
+            path(svg,'M'+(prev[1]+dx)+' '+(prev[2]+dy+offset)+' L'+(a[1]-dx)+' '+(a[2]-dy+offset),'blue',1.3);
+          });
+        }
+        label(svg,a[1],a[2]+8,a[0],a[0]==='O'?'plum':'',26);
+      });
+      label(svg,180,201,formula,'blue',15);
+    } else if (kind === 'cuboid') {
+      if (values.length!==3 || !values.every(function(n){return Number.isFinite(n)&&n>0&&n<1e9;})) return diagramFallback(figure,labels);
+      // Oblique projection of eight vertices with hidden edges distinguished.
+      var factor=Math.min(245/(values[0]+values[2]*.5),160/(values[1]+values[2]*.35));
+      var w=values[0]*factor,h=values[1]*factor,dx=values[2]*factor*.5,dy=values[2]*factor*.35;
+      if (Math.min(w,h,dx,dy)<3) return diagramFallback(figure,labels);
+      var left=180-(w+dx)/2,bottom=118+(h+dy)/2;
+      svg=canvas(360,240,figure);
+      var vertices=[];
+      for (var i=0;i<8;i++) vertices.push([left+(i&1?w:0)+(i&4?dx:0),bottom-(i&2?h:0)-(i&4?dy:0)]);
+      vertices.forEach(function(a,i){
+        [1,2,4].forEach(function(bit){
+          if (i&bit) return;
+          var b=vertices[i|bit],hidden=i===4||(i|bit)===4;
+          var edge=path(svg,'M'+a.join(' ')+' L'+b.join(' '),hidden?'plum':'blue',.7,hidden?1.1:2);
+          if (hidden) {edge.setAttribute('stroke-dasharray','.05 .05');edge.style.opacity='.45';}
+        });
+      });
+      label(svg,left+w/2,bottom+21,String(values[0]),'',15);
+      label(svg,left-19,bottom-h/2,String(values[1]),'',15);
+      label(svg,left+w+dx/2+18,bottom-dy/2+14,String(values[2]),'',15);
+    } else if (kind === 'graph' || kind === 'plot' || kind === 'complex_plane' || kind === 'vector') {
+      var complex = kind === 'complex_plane';
+      var vector = kind === 'vector';
       var gNums = values.map(function(v) { return v !== '' && v != null ? Number(v) : NaN; });
+      if (!gNums.length || !gNums.every(Number.isFinite) || diagram.values.length!==gNums.length) return diagramFallback(figure,labels);
       var pairs = [];
       if (complex) {
-        if (gNums.length === 2 && gNums.every(Number.isFinite)) pairs = [[gNums[0],gNums[1]]];
-      } else if (gNums.every(Number.isFinite)) {
-        pairs = gNums.map(function(v,i){return [i,v];});
+        if (gNums.length!==2) return diagramFallback(figure,labels);
+        pairs = [[gNums[0],gNums[1]]];
+      } else if (vector) {
+        if (gNums.length!==4 || (gNums[0]===gNums[2] && gNums[1]===gNums[3])) return diagramFallback(figure,labels);
+        pairs=[[gNums[0],gNums[1]],[gNums[2],gNums[3]]];
+      } else {
+        var xs = diagram.xValues;
+        if (xs!=null && (!Array.isArray(xs) || xs.length!==gNums.length ||
+            !xs.every(function(x,i){return Number.isFinite(x)&&(!i||x>xs[i-1]);}))) return diagramFallback(figure,labels);
+        pairs = gNums.map(function(v,i){return [xs ? xs[i] : i,v];});
       }
+      if (pairs.some(function(p){return Math.max(Math.abs(p[0]),Math.abs(p[1]))>1e12;})) return diagramFallback(figure,labels);
       var extent = Math.max(2, ...pairs.map(function(p){return Math.max(Math.abs(p[0]),Math.abs(p[1]));}));
       var unit = Math.pow(10,Math.floor(Math.log10(extent)));
       var step = Math.ceil(extent/unit/3)*unit;
@@ -203,7 +257,15 @@
         label(svg,px(t),163,tick,'',12);
         label(svg,163,py(t)+4,tick,'',12);
       }
-      if(complex && pairs.length){
+      if (vector) {
+        var ax=px(gNums[0]),ay=py(gNums[1]),bx=px(gNums[2]),by=py(gNums[3]);
+        var angle=Math.atan2(by-ay,bx-ax),len=Math.min(11,Math.hypot(bx-ax,by-ay)*.4);
+        path(svg,'M'+ax+' '+ay+' L'+bx+' '+by,'blue',2.2,2.6);
+        [-.45,.45].forEach(function(d){
+          path(svg,'M'+bx+' '+by+' L'+(bx-len*Math.cos(angle+d))+' '+(by-len*Math.sin(angle+d)),'blue',.55,2.6);
+        });
+        label(svg,180,281,'('+gNums[0]+', '+gNums[1]+') → ('+gNums[2]+', '+gNums[3]+')','blue',14);
+      } else if(complex && pairs.length){
         var p=pairs[0], x=px(p[0]), y=py(p[1]);
         path(svg,'M'+cx+' '+cy+' L'+x+' '+y,'blue',2.2,2.5);
         point(svg,x,y,'blue');
@@ -238,7 +300,7 @@
     }
     if (!svg) return diagramFallback(figure,labels);
     if (svg) { if (!svg.parentNode) figure.appendChild(svg); svg.classList.add('ink-figure-svg'); }
-    var desc = [title].concat(labels, values.map(clean)).filter(Boolean).join('، ');
+    var desc = [title].concat(labels, Array.isArray(diagram.xValues) ? diagram.xValues.map(function(x,i){return "("+x+", "+values[i]+")";}) : values.map(clean)).filter(Boolean).join('، ');
     if (desc) {
       figure.setAttribute('role', 'img');
       figure.setAttribute('aria-label', desc);
