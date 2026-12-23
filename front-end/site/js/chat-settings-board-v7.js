@@ -101,7 +101,7 @@
       if (res && res.ok && res.data && res.data.account) {
         accountState = res.data.account;
         applyAccountAccess();
-        maybeRequireLessonStart();
+        // Opening the chat page must not automatically open the book picker.
         return;
       }
       requireSignIn();
