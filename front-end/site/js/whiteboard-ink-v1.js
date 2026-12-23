@@ -407,9 +407,9 @@
   function appendMath(host, text) {
     var lines = String(text || '').replace(/\$/g, '').split(/\n+/);
     lines.forEach(function (line, li) {
-      line = line.replace(/^\s*\\?[\(\[]/, '').replace(/\\?[\)\]]\s*$/, '');
+      line = line.replace(/^\s*\\\(([\s\S]*)\\\)\s*$/, '$1').replace(/^\s*\\\[([\s\S]*)\\\]\s*$/, '$1');
       var target = html('span', 'ink-math-line');
-      target.dir = lineDir(line);
+      target.dir = /[\u0620-\u064A]/.test(line) && !/[A-Za-z]/.test(line.replace(/\\[A-Za-z]+/g, '')) ? 'rtl' : 'ltr';
       host.appendChild(target);
       var buf = '';
       function flush() {
@@ -467,6 +467,10 @@
           i++;
           continue;
         }
+        if (ch === '√') {
+          var root = readMathGroup(line, i + 1) || readMathToken(line, i + 1);
+          if (root) { flush(); target.appendChild(mathSqrt(root.text, '')); i = root.next; continue; }
+        }
         if (ch === '^' || ch === '_') {
           var grp = readMathGroup(line, i + 1) || readMathToken(line, i + 1);
           if (grp) {
@@ -522,7 +526,7 @@
     nodes.forEach(function (node) {
       var t = node.nodeValue || '';
       if (!/[\\^_]/.test(t) || !node.parentNode) return;
-      if (node.parentNode.closest && node.parentNode.closest('svg')) return;
+      if (node.parentNode.closest && node.parentNode.closest('svg, .ink-math-line')) return;
       var span = document.createElement('span');
       appendMath(span, t);
       node.parentNode.replaceChild(span, node);
