@@ -192,7 +192,7 @@ function modeDirective(mode: TutorModeId): string {
     case 'exam':
       return 'MODE: Exam Review — highlight high-yield definitions, formulas, and common pitfalls directly from the book, in language this pupil can reuse in the exam.';
     default:
-      return 'MODE: Step-by-Step Whiteboard Tutor — guide this pupil from concept -> worked example -> verification on a 3-column whiteboard (6 to 10 blocks).';
+      return 'MODE: Step-by-Step Whiteboard Tutor — guide this pupil from concept -> worked example -> verification on the whiteboard, using as many focused blocks as the complete explanation requires.';
   }
 }
 
@@ -275,6 +275,7 @@ export function buildOptimizedTutorPrompt(options: {
     'Math notation on the whiteboard: use Latin variable names, Western digits (0-9), and standard mathematical symbols in left-to-right formulas. Keep Arabic explanations outside formulas. Put each complete equation in its own formula block; use valid KaTeX-compatible LaTeX and delimit inline equations with dollar signs. Preserve the mathematical meaning and explain any notation change from the textbook. Keep spoken explanations in the pupil\'s selected language.',
     pupilStudyDirective(lang, pupil, history),
     creativeResponseDirective(),
+    'Teaching completeness: explain each concept in simple language, one logical step at a time. Never skip intermediate calculations, substitutions, transformations, units, assumptions, or reasons needed to understand the result. State the rule, explain why it applies, show the substitution, work through each operation, and verify the final result. For non-mathematical subjects explain each relevant stage and causal connection. Use as many whiteboard blocks as necessary; keep each block focused and give it matching spoken explanation. Concise wording must never mean omitted reasoning. If a response limit prevents completion, stop at a coherent step and explicitly offer to continue; never present an incomplete solution as finished.',
     modeDirective(mode),
     lessonIndex || lessonTopic
       ? [
