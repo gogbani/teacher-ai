@@ -1334,7 +1334,8 @@
       media.appendChild(mediaTile(im));
     }
 
-    var matchedLesson = data.source && data.source.matchedLessons && data.source.matchedLessons[0];
+    var selectedImageKeys = (data.blocks || []).map(function (block) { return block.image_key; }).filter(Boolean);
+    var matchedLesson = data.source && (data.source.matchedLessons || []).find(function (lesson) { return lesson.imageUrl && selectedImageKeys.indexOf(lesson.imagePath) >= 0; });
     var matchedImgUrl = matchedLesson && matchedLesson.imageUrl;
     var matchedImgAlt = (matchedLesson && matchedLesson.lessonPageName) || 'Textbook page';
     if (wbRail) {
@@ -1388,6 +1389,7 @@
         var aiTile = mediaTile(aiImg);
         aiTile.classList.add('wb-media-ai');
         media.appendChild(aiTile);
+        if (!media.parentNode) sheetCardBody.appendChild(media);
         if (wbRail) {
           wbRail.appendChild(buildRailCard('img', json.url, alt, narrationCopy('شرح مرئي', 'Visual explain', 'Visuell erklärt'), 'is-ai'));
           wbRail.hidden = false;
