@@ -171,21 +171,44 @@
           path(svg, 'M219 ' + (37 + i * 24) + ' q6 -3 11 0 q-5 6 -11 2 Z', palette[i % 4], .4, 1.5);
         }
       });
-    } else if (kind === 'graph') {
-      var gNums = values.slice(0, 8).map(function (v) { return v !== '' && v != null ? Number(v) : NaN; });
-      svg = canvas(360, 173);
-      path(svg, 'M32 18 Q30 80 31 143', '', 2.2);
-      path(svg, 'M30 142 Q180 145 338 141', '', 2.2);
-      path(svg, 'M31 18 L26 30 M31 18 L37 28 M338 141 L326 135 M338 141 L327 147', '', .8, 1.9);
-      if (gNums.length > 1 && gNums.every(function (v) { return Number.isFinite(v); })) {
-        var gMax = Math.max.apply(null, gNums.map(Math.abs)) || 1;
-        var gPts = gNums.map(function (v, i) {
-          return [52 + i * (266 / (gNums.length - 1)), 128 - (v / gMax) * 96];
-        });
-        path(svg, gPts.map(function (p, i) { return (i ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' '), 'blue', 2.8);
-        gPts.forEach(function (p) { point(svg, p[0], p[1], 'blue'); });
+    } else if (kind === 'graph' || kind === 'plot' || kind === 'complex_plane') {
+      var complex = kind === 'complex_plane' || /complex|imaginary|argand|خيالي|تخيلي|مركب|إقليدي|اقليدي/i.test([title].concat(labels).join(' '));
+      var gNums = values.map(function(v) { return v !== '' && v != null ? Number(v) : NaN; });
+      var pairs = [];
+      if (complex) {
+        if (gNums.length === 2 && gNums.every(Number.isFinite)) pairs = [[gNums[0],gNums[1]]];
+      } else if (gNums.every(Number.isFinite)) {
+        pairs = gNums.map(function(v,i){return [i,v];});
       }
-      labels.slice(0, 3).forEach(function (l, i) { label(svg, 300, 38 + i * 26, l, 'plum', 16); });
+      var extent = Math.max(2, ...pairs.map(function(p){return Math.max(Math.abs(p[0]),Math.abs(p[1]));}));
+      var unit = Math.pow(10,Math.floor(Math.log10(extent)));
+      var step = Math.ceil(extent/unit/3)*unit;
+      var bound = Math.ceil(extent/step)*step + step;
+      var cx = 180, cy = 145, scale = 105/bound;
+      function px(v){return cx+v*scale;}
+      function py(v){return cy-v*scale;}
+      svg = canvas(360,290,figure);
+      path(svg,'M65 145 H295 M180 260 V30','',2,2);
+      path(svg,'M295 145 l-8 -5 m8 5 l-8 5 M180 30 l-5 8 m5 -8 l5 8','',.6,1.8);
+      label(svg,305,132,complex?'Re':'x','',15);
+      label(svg,200,26,complex?'Im':'y','',15);
+      label(svg,168,160,'0','',12);
+      for(var t=-bound+step;t<bound;t+=step){
+        if(Math.abs(t)<step*.0001)continue;
+        var tick=String(Number(t.toPrecision(6)));
+        path(svg,'M'+px(t)+' 141 v8 M176 '+py(t)+' h8','',.15,1);
+        label(svg,px(t),163,tick,'',12);
+        label(svg,163,py(t)+4,tick,'',12);
+      }
+      if(complex && pairs.length){
+        var p=pairs[0], x=px(p[0]), y=py(p[1]);
+        path(svg,'M'+cx+' '+cy+' L'+x+' '+y,'blue',2.2,2.5);
+        point(svg,x,y,'blue');
+        label(svg,180,282,'z = '+p[0]+(p[1]<0?' − ':' + ')+Math.abs(p[1])+'i','blue',16);
+      } else if(!complex && pairs.length){
+        if(pairs.length>1)path(svg,pairs.map(function(p,i){return (i?'L':'M')+px(p[0])+' '+py(p[1]);}).join(' '),'blue',2.8);
+        pairs.forEach(function(p){point(svg,px(p[0]),py(p[1]),'blue');});
+      }
     } else {
       var nums = values.slice(0, 8).map(function (v) { return v !== '' && v != null ? Number(v) : NaN; });
       if (!nums.length || nums.some(function (v) { return !Number.isFinite(v); })) return title || labels.some(Boolean) ? diagramFallback(figure, labels) : null;
