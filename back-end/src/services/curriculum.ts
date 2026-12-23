@@ -542,13 +542,11 @@ export async function loadSubjectBundle(
   const txtNames = preferPrimaryFiles(entry.textFiles || []);
   const csvNames = preferPrimaryFiles(entry.csvFiles || []);
 
-  const mdTexts = wantMd
-    ? await Promise.all(mdNames.map((name) => readObjectText(env, `${prefix}/${name}`)))
-    : [];
-  const txtTexts = wantMd
-    ? await Promise.all(txtNames.map((name) => readObjectText(env, `${prefix}/${name}`)))
-    : [];
-  const csvTexts = await Promise.all(csvNames.map((name) => readObjectText(env, `${prefix}/${name}`)));
+  const [mdTexts, txtTexts, csvTexts] = await Promise.all([
+    wantMd ? Promise.all(mdNames.map((name) => readObjectText(env, `${prefix}/${name}`))) : Promise.resolve([]),
+    wantMd ? Promise.all(txtNames.map((name) => readObjectText(env, `${prefix}/${name}`))) : Promise.resolve([]),
+    Promise.all(csvNames.map((name) => readObjectText(env, `${prefix}/${name}`))),
+  ]);
 
   /* .txt sources become lesson chunks too (wrapped in a synthetic ### heading). */
   const wrappedTxt = txtTexts
