@@ -111,3 +111,11 @@ html[dir='rtl'] [data-ink='write']{clip-path:inset(-5px -8px -5px calc((1 - var(
 .ink-equation-copy{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding-block:.2em}
 .ink-equation-copy::-webkit-scrollbar{display:none}
 .ink-equation-copy > .ink-math-line{width:max-content;min-width:100%;margin-inline:auto}
+
+/* Keep complete equations accessible without clipping their ink animation. */
+.ink-scene-formula{width:100%;max-width:100%}
+.ink-equation{max-width:100%;box-sizing:border-box}
+.ink-equation-copy{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;direction:ltr;unicode-bidi:isolate}
+.ink-equation-copy::-webkit-scrollbar{display:block;height:5px}
+.ink-equation-copy > .ink-math-line{width:max-content;min-width:100%;margin-inline:0}
+[data-ink='write'][style*="--ink-p: 1;"]{clip-path:none}
