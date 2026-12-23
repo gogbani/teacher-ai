@@ -105,3 +105,9 @@ html[dir='rtl'] [data-ink='write']{clip-path:inset(-5px -8px -5px calc((1 - var(
 .ink-math-line sup,.ink-math-line sub{display:inline;line-height:0;font-size:.7em}
 .ink-math-num,.ink-math-den{white-space:nowrap;text-align:center;align-self:stretch}
 .ink-math-radicand{white-space:nowrap}
+
+/* Give equations room; avoid visible scrollbars on every formula. */
+.ink-scene-formula{max-width:540px}
+.ink-equation-copy{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding-block:.2em}
+.ink-equation-copy::-webkit-scrollbar{display:none}
+.ink-equation-copy > .ink-math-line{width:max-content;min-width:100%;margin-inline:auto}
