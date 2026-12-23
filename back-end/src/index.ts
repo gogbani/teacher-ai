@@ -1384,7 +1384,11 @@ async function executeTutorTurn(
   let vectorChunks: Awaited<ReturnType<typeof queryCurriculumVectors>> = [];
   /* Dialect + spelling tolerant query is used for retrieval only; the
      pupil's original wording is what gets shown to the model as their words. */
-  const queryUnderstanding = expandStudentQuery(`${topic} ${rawMessage}`.trim());
+  const earlyHistory = existingSession ? await getRecentMessages(c.env.DB, existingSession.id, 8) : [];
+  const shortQuestion = rawMessage.normalize('NFKC').trim();
+  const contextual = shortQuestion.length <= 100 && /^(?:ليش|لماذا|شلون|كيف|زين|يعني|كمل|اكمل|أكمل|ما فهمت|مفهمت|ما افتهمت|وضح|عيد|اشرحها|وهذا|وهذه|why|how|continue|explain again)(?:\s|[؟?!.،]|$)/iu.test(shortQuestion);
+  const previousQuestion = contextual ? earlyHistory.filter(m => m.role === 'user').slice(-1)[0]?.content.slice(0, 350) || '' : '';
+  const queryUnderstanding = expandStudentQuery([topic, rawMessage, previousQuestion].filter(Boolean).join(' '));
   const retrievalQuery = queryUnderstanding.expanded || `${topic} ${rawMessage}`.trim();
   try {
     if (sse) await sse('status', { phase: 'vectorize_query' });
@@ -1509,7 +1513,7 @@ async function executeTutorTurn(
     });
   }
 
-  const history = await getRecentMessages(c.env.DB, session.id, 3);
+  const history = existingSession ? earlyHistory : await getRecentMessages(c.env.DB, session.id, 8);
   const progressRows = student?.id
     ? await getStudentProgressSummary(c.env.DB, student.id, 8)
     : [];
