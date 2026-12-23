@@ -1744,9 +1744,11 @@ async function executeTutorTurn(
       matchedLessons: matchedSources,
     };
 
-    // Ensure at least one block carries a valid matched image_key if none set
-    if (matchedSources[0]?.imagePath && !parsed.blocks.some((b) => b.image_key)) {
-      parsed.blocks[0].image_key = matchedSources[0].imagePath;
+    // Only display explicitly selected, matched curriculum images.
+    for (const block of parsed.blocks) {
+      if (block.image_key && !matchedSources.some((source) => source.imagePath === block.image_key)) {
+        delete block.image_key;
+      }
     }
 
     if (isLessonStart || matchedSources.length > 0) {
