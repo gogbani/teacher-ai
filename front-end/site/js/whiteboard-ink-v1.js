@@ -310,6 +310,7 @@
   }
   /* ---- Light math formatter: LaTeX-ish source -> readable board markup ---- */
   var MATH_COMMANDS = {
+    implies: '⇒', impliedby: '⇐', iff: '⇔', longrightarrow: '⟶', Longrightarrow: '⟹', longleftarrow: '⟵', Longleftrightarrow: '⟺', mapsto: '↦', gets: '←', lvert: '|', rvert: '|', mid: '|', not: '¬', land: '∧', lor: '∨', 
     times: '×', div: '÷', cdot: '·', pm: '±', mp: '∓', leq: '≤', le: '≤', geq: '≥', ge: '≥',
     neq: '≠', ne: '≠', approx: '≈', equiv: '≡', infty: '∞', pi: 'π', alpha: 'α', beta: 'β',
     gamma: 'γ', delta: 'δ', theta: 'θ', lambda: 'λ', mu: 'μ', sigma: 'σ', phi: 'φ', omega: 'ω',
