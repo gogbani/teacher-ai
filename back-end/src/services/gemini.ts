@@ -635,7 +635,8 @@ export async function callGeminiTts(
   params: { text: string; voice?: string; languageCode?: string; gender?: string },
 ): Promise<TtsResult> {
   const apiKey = (env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) throw new Error('GEMINI_API_KEY is not configured on the backend worker.');
+  const gateway = isAiGatewayUrl(resolveBaseUrl(env));
+  if (gateway ? !env.AI_GATEWAY_TOKEN?.trim() : !apiKey) throw new Error('TTS authentication is not configured.');
   const text = (params.text || '').replace(/\s+/g, ' ').trim();
   if (!text) throw new Error('TTS text is empty.');
   const male = String(params.gender || '').toLowerCase() === 'male';
@@ -663,7 +664,7 @@ export async function callGeminiTts(
   const errors: string[] = [];
 
   for (const model of models) {
-    const tryOnce = async (withLanguage: boolean, omitProviderKey = false) => {
+    const tryOnce = async (withLanguage: boolean) => {
       const speechConfig: Record<string, unknown> = {
         voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
       };
@@ -677,17 +678,18 @@ export async function callGeminiTts(
         headers: buildGeminiHeaders(env, apiKey, {
           stream: false,
           model,
-          omitProviderKey,
+          omitProviderKey: gateway,
         }),
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15000),
       });
       const data = (await res.json().catch(() => null)) as GeminiResponse | null;
       if (!res.ok) {
-        return { ok: false as const, msg: data?.error?.message || `HTTP ${res.status}` };
+        return { ok: false as const, status: res.status, msg: data?.error?.message || `HTTP ${res.status}` };
       }
       const parts = data?.candidates?.[0]?.content?.parts || [];
       const inline = parts.find((p) => p.inlineData?.data)?.inlineData;
-      if (!inline?.data) return { ok: false as const, msg: 'empty TTS audio' };
+      if (!inline?.data) return { ok: false as const, status: 502, msg: 'empty TTS audio' };
       return {
         ok: true as const,
         data: inline.data,
@@ -695,17 +697,10 @@ export async function callGeminiTts(
       };
     };
     try {
-      let r = await tryOnce(Boolean(languageCode));
-      if (!r.ok && /language|unknown name|invalid/i.test(r.msg)) r = await tryOnce(false);
-      /* The AI Gateway may hold its own Google AI Studio key: retry without ours. */
-      if (
-        !r.ok &&
-        isAiGatewayUrl(baseUrl) &&
-        /quota|exceeded|permission|unauthorized|api key|401|403/i.test(r.msg)
-      ) {
-        console.warn(JSON.stringify({ event: 'gemini_tts_retry_gateway_key', model }));
-        r = await tryOnce(Boolean(languageCode), true);
-        if (!r.ok && /language|unknown name|invalid/i.test(r.msg)) r = await tryOnce(false, true);
+      let r = await tryOnce(false);
+      if (!r.ok && r.status === 429) {
+        console.warn(JSON.stringify({ event: 'gemini_tts_rate_limited', model }));
+        throw new Error('TTS provider rate limited (429)');
       }
       if (r.ok) {
         console.log(
@@ -715,6 +710,7 @@ export async function callGeminiTts(
       }
       errors.push(`${model}: ${r.msg}`);
     } catch (err) {
+      if (err instanceof Error && err.message.includes('rate limited (429)')) throw err;
       errors.push(`${model}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
