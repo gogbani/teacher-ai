@@ -1634,7 +1634,7 @@ async function executeTutorTurn(
         imageDataUrl,
         documentDataUrl,
         extraImages,
-        maxTokens: mode === 'quick' ? 1200 : 2600,
+        maxTokens: mode === 'quick' ? 1000 : 1800,
         groundedCurriculum: true,
         stream: true,
         modelPreference,
@@ -1909,7 +1909,7 @@ async function handlePractice(
   if (account) {
     const quota = await reserveAiQuota(c.env.DB, account.id, {
     ip: clientIp(c),
-    estimatedTokens: mode === 'quick' ? 1200 : 2600,
+    estimatedTokens: 1000,
   });
     if (!quota.allowed) {
       return {
