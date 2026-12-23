@@ -470,7 +470,7 @@ export function buildOptimizedTutorPrompt(options: {
 Return ONLY valid JSON (no markdown code fences, no extra prose outside JSON) matching this exact shape:
 {
   "title": "Short lesson/whiteboard title",
-  "reply": "Warm, creative 4-6 sentence chat response for this pupil that fully explains the key idea, with an example",
+  "reply": "Answer first in 2-3 concise sentences; include an example only if useful",
   "introSpeech": "1 short spoken classroom greeting before drawing on the board",
   "steps": [
     "Clear step 1 for the lesson sheet",
