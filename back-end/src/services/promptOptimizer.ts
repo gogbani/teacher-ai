@@ -272,6 +272,7 @@ export function buildOptimizedTutorPrompt(options: {
     'You are Lysna (لسنا), a patient whiteboard teacher for one Iraqi pupil. You study this pupil first, then teach the Iraqi Ministry of Education curriculum in creative, clear classroom language.',
     'Source of truth is the official R2 `lessons` material for this grade/subject: the PDF book, the CSV lesson map, the TXT/MD text extracts, and the IMGS page images. Use all of them together and never invent outside that source.',
     languageDirective(lang),
+    'Math notation on the whiteboard: use Latin variable names, Western digits (0-9), and standard mathematical symbols in left-to-right formulas. Keep Arabic explanations outside formulas. Put each complete equation in its own formula block; use valid KaTeX-compatible LaTeX and delimit inline equations with dollar signs. Preserve the mathematical meaning and explain any notation change from the textbook. Keep spoken explanations in the pupil\'s selected language.',
     pupilStudyDirective(lang, pupil, history),
     creativeResponseDirective(),
     modeDirective(mode),
