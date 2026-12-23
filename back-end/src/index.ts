@@ -1289,10 +1289,13 @@ async function executeTutorTurn(
     return { status: university ? 403 : 409, payload };
   }
 
+  const complexTask = /احسب|برهن|اثبت|أثبت|اشتق|تكامل|معادلة|مسألة|prove|derive|calculate|integrat/i.test(rawMessage);
+  const outputBudget = mode === 'quick' ? (complexTask ? 2600 : 1500) : (complexTask ? 6000 : 4000);
+  const estimatedBudget = outputBudget + 1500;
   /* Per-account AI quota (requests/minute, requests/day, tokens/day). */
   const quota = await reserveAiQuota(c.env.DB, account.id, {
     ip: clientIp(c),
-    estimatedTokens: mode === 'quick' ? 1200 : 2600,
+    estimatedTokens: estimatedBudget,
   });
   if (!quota.allowed) {
     const payload = {
@@ -1638,7 +1641,7 @@ async function executeTutorTurn(
         imageDataUrl,
         documentDataUrl,
         extraImages,
-        maxTokens: mode === 'quick' ? 1000 : 1800,
+        maxTokens: outputBudget,
         groundedCurriculum: true,
         stream: true,
         modelPreference,
@@ -1691,7 +1694,7 @@ async function executeTutorTurn(
   await reconcileAiTokens(
     c.env.DB,
     account.id,
-    mode === 'quick' ? 1200 : 2600,
+    estimatedBudget,
     completion.promptTokens + completion.completionTokens,
   );
 
