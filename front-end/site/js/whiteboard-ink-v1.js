@@ -467,6 +467,16 @@
           i++;
           continue;
         }
+        var plainRoot = /^(?:sqrt|cbrt)\s*\(/i.exec(line.slice(i));
+        if (plainRoot && (i === 0 || !/[A-Za-z]/.test(line[i-1]))) {
+          var start = i + plainRoot[0].length, end = start, depth = 1;
+          while (end < line.length && depth) {
+            if (line[end] === '(') depth++;
+            else if (line[end] === ')') depth--;
+            end++;
+          }
+          if (!depth) { flush(); target.appendChild(mathSqrt(line.slice(start, end-1), /^cbrt/i.test(plainRoot[0]) ? '3' : '')); i = end; continue; }
+        }
         if (ch === '√') {
           var root = readMathGroup(line, i + 1) || readMathToken(line, i + 1);
           if (root) { flush(); target.appendChild(mathSqrt(root.text, '')); i = root.next; continue; }
