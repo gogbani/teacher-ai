@@ -812,7 +812,7 @@ function sanitizeBlocks(rawBlocks: unknown): WhiteboardBlock[] {
   if (!Array.isArray(rawBlocks)) return [];
   const validTypes = new Set(['heading', 'text', 'formula', 'diagram', 'table', 'accent']);
   const out: WhiteboardBlock[] = [];
-  rawBlocks.slice(0, 12).forEach((item, idx) => {
+  rawBlocks.slice(0, 32).forEach((item, idx) => {
     if (!item || typeof item !== 'object') return;
     const b = item as Record<string, unknown>;
     const type = validTypes.has(String(b.type))
@@ -932,7 +932,7 @@ export function parseTutorModelOutput(
   if (raw && looksLikeLessonPayload(raw)) {
     console.error('[parseTutorModelOutput] unparsable structured payload', {
       length: raw.length,
-      preview: raw.slice(0, 300),
+      responseLength: raw.length,
     });
     const salvagedReply =
       readJsonStringField(raw, 'reply') || readJsonStringField(raw, 'introSpeech');
