@@ -11,6 +11,7 @@
     var active = current;
     current = null;
     if (!active) return;
+    if (active.controller) active.controller.abort();
     try {
       if (active.audio) {
         active.audio.pause();
@@ -34,7 +35,7 @@
       return null;
     }
     stop();
-    var token = { audio: null, url: null };
+    var token = { audio: null, url: null, controller: new AbortController() };
     current = token;
 
     function fail() {
@@ -63,6 +64,7 @@
     }
     fetch('/api/tts', {
       method: 'POST',
+      signal: token.controller.signal,
       headers: { 'content-type': 'application/json' },
       credentials: 'same-origin',
       body: JSON.stringify({ text: clean, lang: opts.lang || 'ar', gender: gender }),
