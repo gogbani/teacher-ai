@@ -144,7 +144,7 @@
       svg=canvas(360,210,figure);
       path(svg,'M155 160 H55 V45 H130 M230 45 H305 V160 H205 M130 45 l10 -10 15 20 15 -20 15 20 15 -20 15 20 15 -10 M155 140 V180 M175 150 V170 M175 160 H205','blue',4);
       label(svg,180,24,'R = '+nums[2]+' Ω','',16);label(svg,180,201,'V = '+nums[0]+' V','',16);label(svg,280,95,'I = '+nums[1]+' A','green',15);
-    } else if (kind === 'reaction' || kind === 'force' || kind === 'map' || kind === 'timeline') {
+    } else if (kind === 'reaction' || kind === 'timeline') {
       if(!labels.length)return diagramFallback(figure,labels);
       svg=canvas(360,64*labels.length,figure);
       labels.forEach(function(v,i){var y=64*i+5;path(svg,roughRect(30,y,300,40),'blue',1.4);label(svg,180,y+26,v,'',v.length>30?12:17);if(i<labels.length-1)path(svg,'M180 '+(y+42)+' v16 m-5 -5 l5 5 5 -5','plum',.5);});
