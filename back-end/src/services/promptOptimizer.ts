@@ -501,8 +501,8 @@ Return ONLY valid JSON (no markdown code fences, no extra prose outside JSON) ma
 Rules:
 - Cite the source: when you state a textbook fact, name the lesson and the page from the evidence (e.g. «درس ... صفحة ...»). Never cite a page or lesson that is not in the evidence.
 - Teach the FULL lesson, not a summary: cover every idea, definition, example and exercise found in the provided textbook excerpts. Always include 8-12 items in "steps" and 9-16 items in "blocks" across columns 1, 2, 3.
-- Two images are required in every answer: (1) at least one block must carry "image_key" copied exactly from a lesson image path in the CSV/excerpts (the book image), and (2) always fill "illustration_prompt" so the system generates the second, AI explanatory image. Both images must match the lesson.
-- Vary the whiteboard per subject - never reuse the same generic chart: biology → "cell"; chemistry → "atom"; math → "triangle", "number_line" or "graph"; history/geography/languages → "route", "flow" or "clock"; economics/statistics → "pie_chart" or "bar_chart". Use a different diagram kind for each lesson when the content allows.
+- Select visuals only when pedagogically necessary. For calculations, formula writing and ordinary text explanations, omit image_key and illustration_prompt unless a visual is essential. For visual topics across all subjects, select an exact relevant textbook image_key from the evidence if available; optionally add an English illustration_prompt for a complementary accurate teaching image, never for decoration. Do not include personal student information in image prompts. Prefer deterministic diagrams for geometry, graphs, circuits and quantitative concepts. Never invent textbook images.
+- Use a diagram only when it improves understanding; choose its kind based on the actual concept, not the subject alone. Do not force diagrams into every answer.
 - Science simulations: the diagram block is the simulation data the board renders. Physics experiments → "circuit" or "force" with the real values and units (e.g. labels ["الجهد","التيار","المقاومة"], values [6,2,3]); chemistry → "atom" or "reaction" with the real element/molecule names; math → "number_line", "triangle" or "graph" with the actual exercise numbers. Never invent numbers: take them from the textbook page.
 - Sequence the board: one idea per block, ordered 1..N so the lesson plays as consecutive visual steps (column 1 first, then 2, then 3).
 - Write every equation in a formula block using LaTeX notation: \\frac{a}{b} for fractions, \\sqrt{x} and \\sqrt[3]{x} for roots, x^{2}, H_{2}O, and \\overline{AB}. In JSON escape every LaTeX backslash as a double backslash (example: {"type":"formula","formula":"\\\\frac{a}{b}"}). Never use slash fractions for compound expressions. One equation per block; put Arabic explanation in text or speech, not inside the equation.
@@ -918,7 +918,7 @@ export function parseTutorModelOutput(
       illustration_prompt:
         typeof parsed.illustration_prompt === 'string' && cleanStudentText(parsed.illustration_prompt)
           ? cleanStudentText(parsed.illustration_prompt)
-          : `A colorful educational illustration that explains the lesson "${title}" with simple objects and no text inside the image.`,
+          : undefined,
     };
   }
 
