@@ -394,7 +394,10 @@ export async function callGemini(
   for (const model of candidates) {
     const attemptStartedAt = Date.now();
     const controller = new AbortController();
+    let emittedText = false;
+    let firstTextMs: number | null = null;
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const firstTextTimeout = useStream ? setTimeout(() => controller.abort(), Math.min(20000, timeoutMs)) : undefined;
 
     try {
       const headers = buildGeminiHeaders(env, apiKey, { stream: useStream, model });
@@ -472,11 +475,17 @@ export async function callGemini(
           if (chunk.error?.message) {
             streamError = chunk.error.message;
             errors.push(`${model}: ${streamError}`);
+            if (emittedText) throw new Error('Gemini stream interrupted after output');
             content = '';
             break;
           }
           const delta = textFromChunk(chunk);
           if (delta) {
+            if (!emittedText) {
+              emittedText = true;
+              firstTextMs = Date.now() - attemptStartedAt;
+              clearTimeout(firstTextTimeout);
+            }
             content += delta;
             params.onChunk?.(delta, content);
           }
@@ -512,6 +521,7 @@ export async function callGemini(
             model: modelVersion,
             viaGateway,
             stream: true,
+            firstTextMs,
             latencyMs,
             promptTokens,
             completionTokens,
@@ -582,6 +592,7 @@ export async function callGemini(
         latencyMs,
       };
     } catch (err) {
+      if (emittedText) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(`${model}: ${msg}`);
       console.error(
@@ -595,6 +606,7 @@ export async function callGemini(
       );
     } finally {
       clearTimeout(timeout);
+      clearTimeout(firstTextTimeout);
     }
   }
 
