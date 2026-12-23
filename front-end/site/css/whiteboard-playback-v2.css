@@ -1,0 +1,174 @@
+/* A single mobile dock keeps captions, narration, controls and input separate
+   from the zoomable lesson. Desktop retains the original lower-left controls. */
+.wb-lesson-dock { display: contents; }
+.wb-audio-meter {
+  position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 1;
+  width: clamp(146px, 40vw, 156px); padding: 4px 10px 6px;
+  border-radius: 14px; border: 1px solid var(--wb-border); background: var(--wb-panel);
+  color: var(--wb-text); font: 600 .77rem/1.5 Outfit, 'Lysna Lesson Arabic', sans-serif;
+}
+.wb-audio-meta { display: flex; align-items: center; justify-content: center; gap: 0; }
+#wbAudioValue { color: var(--wb-accent-ink); font-variant-numeric: tabular-nums; }
+#wbAudioProgress {
+  display: block; margin-top: 3px; width: 100%; height: 5px;
+  color: #667be0; accent-color: #667be0; border: 0; border-radius: 999px;
+  background: #e5e9fa; overflow: hidden; appearance: none;
+}
+#wbAudioProgress[hidden] { display: none; }
+#wbAudioProgress::-webkit-progress-bar { background: #e5e9fa; border-radius: 999px; }
+#wbAudioProgress::-webkit-progress-value { background: currentColor; border-radius: 999px; }
+#wbAudioProgress::-moz-progress-bar { background: currentColor; border-radius: 999px; }
+.wb-audio-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wb-volume-wrap .wb-vol-pop:not([hidden]) { bottom: calc(100% + 56px); display: grid; align-items: center; grid-template-columns: auto auto; gap: 4px 8px; z-index: 2; font-size: .76rem; white-space: nowrap; }
+.wb-vol-pop input[type='range'] { grid-column: 1 / -1; width: 100%; min-width: 132px; }
+.wb-vol-pop output { font-variant-numeric: tabular-nums; color: var(--wb-accent-ink); }
+#wbPause:disabled { cursor: default; opacity: .55; }
+@media (min-width: 900px) {
+  .wb-lesson-dock {
+    position: absolute; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+    inset-inline: 0; bottom: 18px; z-index: 6; pointer-events: none;
+  }
+  .wb-lesson-dock > :is(.wb-caption, .wb-composer) {
+    position: relative; inset: auto; transform: none; z-index: auto;
+    width: clamp(320px, 40vw, 620px); min-width: 0; margin-inline: auto; pointer-events: auto;
+  }
+  .wb-lesson-dock .wb-tutor { bottom: -4px; pointer-events: auto; }
+  .sheet .wb-caption p { max-height: 72px; overflow: auto; }
+  .sheet .wb-caption[hidden] { display: none; }
+}
+@media (max-width: 899px) {
+  .wb-lesson-dock {
+    position: absolute; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; z-index: 6;
+    left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--wb-kb-inset, 0px));
+    width: auto; max-width: 560px; margin-inline: auto;
+    pointer-events: none;
+  }
+  .wb-lesson-dock > :is(.wb-caption, .wb-tutor, .wb-composer) {
+    position: relative; inset: auto; transform: none; width: 100%; min-width: 0; z-index: auto;
+  }
+  .wb-lesson-dock > :is(.wb-caption, .wb-composer) { pointer-events: auto; }
+  .wb-lesson-dock .wb-caption[hidden], .sheet.has-board-keyboard .wb-caption { display: none; }
+  .wb-lesson-dock .wb-caption p { max-height: 64px; overflow: auto; padding: 3px 6px; background: var(--wb-paper); border-radius: 10px; }
+  .wb-lesson-dock .wb-tutor { align-items: center; padding-top: 42px; }
+  .wb-lesson-dock .wb-cluster { pointer-events: auto; gap: clamp(6px, 2vw, 11px); }
+  .wb-lesson-dock .wb-cluster :is(.wb-btn, .wb-avatar-btn) { width: 44px; height: 44px; }
+  .wb-lesson-dock .wb-composer { padding-block: 6px; }
+  .sheet .sheet-canvas { padding-bottom: 286px; }
+}
+@media (max-width: 899px) and (max-height: 450px) {
+  .sheet .wb-caption { display: none; }
+  .wb-lesson-dock { gap: 5px; bottom: calc(6px + env(safe-area-inset-bottom, 0px) + var(--wb-kb-inset, 0px)); }
+}
+
+/* With the live meter above the speaker icon, keep the speaker hover label
+   above that meter and the other tooltips clear of its left/right edges. */
+.wb-audio-meter[data-state='idle'], .wb-audio-meter[data-state='error'], .wb-audio-meter[data-state='muted'] { opacity: .8; }
+
+/* The camera owns touch gestures; reserve gutters so the page can still pan
+   in either direction when the whole page would otherwise fit at this zoom. */
+.sheet .sheet-body { touch-action: none; scroll-behavior: auto; overflow-anchor: none; overflow: auto; }
+.sheet .sheet-canvas { top: var(--wb-canvas-gutter-y, 0px); inset-inline-start: var(--wb-canvas-gutter-x, 0px); }
+html[dir='rtl'] #sheet .sheet-canvas { right: var(--wb-canvas-gutter-x, 0px); left: auto; }
+#sheet .sheet-step :is(.sheet-num, p) { animation: none; clip-path: none; opacity: 1; }
+.wb-audio-meter[hidden], .wb-send-status[hidden], .wb-volume-wrap.is-adjusting .wb-audio-meter { display: none; }
+.wb-audio-meter #wbAudioValue { white-space: nowrap; }
+.wb-audio-meter[data-state='error'] #wbAudioValue { font-size: .68rem; }
+.wb-volume-wrap .wb-vol-pop:not([hidden]) { bottom: calc(100% + 8px); padding: 3px 10px 5px; gap: 3px 8px; line-height: 1.3; }
+.wb-vol-pop input[type='range'] { min-width: 124px; margin: 0; }
+.sheet .wb-send-status { margin: 0 2px 6px; padding: 4px 8px; border-radius: 8px; background: var(--wb-accent-soft); color: var(--wb-text); font-size: .8rem; line-height: 1.55; }
+.sheet .wb-send-status[data-state='error'] { border-inline-start: 3px solid #bd6c45; }
+.sheet .wb-composer [aria-disabled='true'] { opacity: .6; cursor: default; }
+@media (max-width: 899px) {
+  .sheet .sheet-body { margin-top: 0; min-height: 0; }
+  .sheet .sheet-canvas { padding-top: calc(85px + env(safe-area-inset-top, 0px)); padding-bottom: 190px; }
+  .sheet .wb-composer { flex-direction: column; gap: 4px; }
+  .sheet .wb-follow-pill { max-width: 100%; padding-inline: 9px; }
+  .sheet .wb-follow-pill > :last-child { overflow: hidden; text-overflow: ellipsis; }
+}
+.sheet.is-awaiting-answer .wb-audio-meter { display: none; }
+
+
+/* Compact board controls open upward from the tutor avatar. */
+.wb-launcher, .wb-switch-icon { display: none; }
+@media (max-width: 899px) {
+  .wb-lesson-dock > .wb-tutor {
+    --wb-button-size: 44px;
+    position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 9px);
+    width: var(--wb-button-size); padding: 0; z-index: 2; pointer-events: none;
+  }
+  .wb-lesson-dock .wb-launcher {
+    display: grid; place-items: center; flex: none; pointer-events: auto;
+    width: var(--wb-button-size); height: var(--wb-button-size); z-index: 1;
+  }
+  .wb-lesson-dock .wb-launcher[aria-expanded='true'] { outline: 2px solid #7e95ed; outline-offset: 2px; }
+  .wb-lesson-dock .wb-tutor .wb-cluster {
+    position: absolute; left: 0; bottom: calc(100% + 8px); display: flex;
+    flex-direction: column-reverse; align-items: center; gap: 6px;
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transform: translateY(12px) scale(.88); transform-origin: bottom left;
+    transition: opacity .18s ease, transform .24s cubic-bezier(.2,.8,.25,1), visibility 0s linear .24s;
+  }
+  .wb-lesson-dock .wb-tutor.is-open .wb-cluster {
+    opacity: 1; visibility: visible; pointer-events: auto; transform: none;
+    transition: opacity .18s ease, transform .24s cubic-bezier(.2,.8,.25,1), visibility 0s;
+  }
+  .wb-lesson-dock .wb-tutor.is-open .wb-cluster > * { animation: wb-control-rise .23s both ease-out; }
+  .wb-lesson-dock .wb-tutor.is-open .wb-cluster > :nth-child(2) { animation-delay: .025s; }
+  .wb-lesson-dock .wb-tutor.is-open .wb-cluster > :nth-child(3) { animation-delay: .055s; }
+  .wb-lesson-dock .wb-tutor.is-open .wb-cluster > :nth-child(4) { animation-delay: .085s; }
+  .wb-lesson-dock .wb-tutor.is-open .wb-cluster > :nth-child(5) { animation-delay: .115s; }
+  @keyframes wb-control-rise { from { opacity: 0; transform: translateY(var(--wb-control-enter, 6px)); } to { opacity: 1; transform: none; } }
+  .wb-lesson-dock .wb-tutor .wb-cluster :is(.wb-btn, .wb-avatar-btn) { width: var(--wb-button-size); height: var(--wb-button-size); }
+  .wb-lesson-dock .wb-tutor #wbAvatarBtn {
+    display: inline-grid; place-items: center; background: var(--wb-panel); color: var(--wb-accent-ink); border-color: var(--wb-border);
+  }
+  .wb-lesson-dock .wb-tutor #wbAvatar { display: none; }
+  .wb-lesson-dock .wb-tutor .wb-switch-icon { display: inline-block; }
+  .wb-lesson-dock .wb-tutor .wb-volume-wrap :is(.wb-audio-meter, .wb-vol-pop:not([hidden])) {
+    left: calc(100% + 7px); top: auto; bottom: calc(100% + 4px); right: auto; transform: none;
+  }
+  .wb-lesson-dock .wb-tutor .wb-vol-pop:not([hidden]) { min-width: 145px; }
+}
+@media (max-width: 899px) and (max-height: 445px) {
+  .wb-lesson-dock > .wb-tutor { --wb-button-size: 32px; bottom: calc(100% + 4px); }
+  .wb-lesson-dock .wb-tutor .wb-cluster { bottom: calc(100% + 4px); gap: 3px; }
+}
+@media (max-width: 899px) and (prefers-reduced-motion: reduce) {
+  .wb-lesson-dock .wb-tutor .wb-cluster { transition: none; }
+  .wb-lesson-dock .wb-tutor.is-open .wb-cluster > * { animation: none; opacity: 1; transform: none; }
+}
+@media (max-width: 899px) {
+  .wb-top-mode .wb-lesson-dock > .wb-tutor {
+    position: fixed; top: calc(9px + env(safe-area-inset-top, 0px)); bottom: auto;
+    left: max(59px, calc(env(safe-area-inset-left, 0px) + 59px));
+  }
+  .wb-top-mode .wb-lesson-dock .wb-tutor .wb-cluster {
+    left: 0; width: var(--wb-button-size); top: calc(100% + 9px); bottom: auto; flex-direction: column;
+    transform-origin: top left;
+  }
+  .wb-top-mode .wb-lesson-dock .wb-tutor:not(.is-open) .wb-cluster { transform: translateY(-12px) scale(.88); }
+  .wb-top-mode .wb-lesson-dock .wb-tutor { --wb-control-enter: -6px; }
+  .wb-top-mode .sheet-body { width: calc(100% - 106px); margin-left: 106px; }
+  .wb-top-mode .sheet-canvas { padding-inline: 12px; padding-top: 114px; }
+  .wb-top-mode .wb-lesson-dock .wb-tutor .wb-volume-wrap :is(.wb-audio-meter, .wb-vol-pop:not([hidden])) {
+    bottom: calc(100% + 4px);
+  }
+}
+
+.sheet .wb-composer .wb-attach { flex: none; inline-size: 44px; block-size: 44px; color: #465475; }
+.sheet .wb-composer .wb-attach:is(:hover, [aria-pressed='true']) { background: var(--wb-accent-soft); color: var(--wb-accent-ink); }
+.sheet .wb-composer .wb-attach:focus-visible, .wb-attach-chip button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.wb-attach-chip[hidden], .wb-attach-chip img[hidden], .wb-attach-note[hidden] { display: none; }
+.wb-attach-chip { display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; padding-inline-start: 8px; border-radius: 12px; background: var(--wb-accent-soft); color: var(--wb-text); font-size: .81rem; }
+.wb-attach-chip img { flex: none; width: 31px; height: 31px; object-fit: cover; border-radius: 5px; }
+.wb-attach-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-attach-chip button { flex: none; width: 44px; height: 44px; color: inherit; background: transparent; border: 0; border-radius: 8px; font-size: 1.25rem; cursor: pointer; }
+.wb-attach-note { margin: 0; color: #733818; font-size: .79rem; line-height: 1.45; }
+
+/* Hide the lesson-progress readout and the mobile tutor-switch control,
+   as requested; the narration and the other lesson controls stay intact. */
+#wbAudioMeter { display: none !important; }
+@media (max-width: 899px) {
+  .wb-top-mode .wb-lesson-dock #wbAvatarBtn { display: none !important; }
+}

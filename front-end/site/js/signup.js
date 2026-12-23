@@ -1,0 +1,401 @@
+/* ==========================================================================
+   LYSNA signup.js
+   Early-access sign-up flow:
+     step 1: email + password; a new email creates the account via
+       /api/signup, an existing one signs in via /api/auth/login
+     step 2: school stage (tapping an option advances on its own)
+     step 3: exact grade, based on the Iraqi system (skipped for
+       university, postgraduate and "Other")
+     confirm: locks the curriculum once via /api/onboarding/curriculum
+     success: summary of the answers
+   The browser keeps a local hint under "lysna-signup" as:
+     { email, level, grade, at }
+   where level is primary | middle | high | university | postgraduate | other
+   and grade is e.g. "primary-4", "middle-2", "high-6", "university-3",
+   "masters", "phd", or "" when the stage is "other".
+   The account and locked curriculum live in the backend D1 database.
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var STORAGE_KEY = 'lysna-signup';
+
+  /* Grade options per stage (Iraqi school system):
+     primary 1-6, intermediate (middle) 1-3, preparatory (high) 4-6,
+     university years 1-6, postgraduate degrees. Each entry is
+     [stored value, i18n key]; labels live in js/i18n.js. */
+  var GRADES = {
+    primary: [
+      ['primary-1', 'su.g.p1'], ['primary-2', 'su.g.p2'], ['primary-3', 'su.g.p3'],
+      ['primary-4', 'su.g.p4'], ['primary-5', 'su.g.p5'], ['primary-6', 'su.g.p6']
+    ],
+    middle: [
+      ['middle-1', 'su.g.m1'], ['middle-2', 'su.g.m2'], ['middle-3', 'su.g.m3']
+    ],
+    high: [
+      ['high-4', 'su.g.h4'], ['high-5', 'su.g.h5'], ['high-6', 'su.g.h6']
+    ],
+    university: [
+      ['university-1', 'su.g.u1'], ['university-2', 'su.g.u2'], ['university-3', 'su.g.u3'],
+      ['university-4', 'su.g.u4'], ['university-5', 'su.g.u5'], ['university-6', 'su.g.u6']
+    ],
+    postgraduate: [
+      ['masters', 'su.g.g1'], ['phd', 'su.g.g2']
+    ]
+  };
+
+  /* Stage value -> i18n key for its label (used in the success summary). */
+  var LEVEL_KEYS = {
+    primary: 'su.level1',
+    middle: 'su.level2',
+    high: 'su.level3',
+    university: 'su.level4',
+    postgraduate: 'su.level5',
+    other: 'su.level6'
+  };
+
+  var steps = [
+    document.getElementById('authStep1'),
+    document.getElementById('authStep2'),
+    document.getElementById('authStep3'),
+    document.getElementById('authStepConfirm'),
+    document.getElementById('authStep4')
+  ];
+  var confirmSummary = document.getElementById('authConfirmSummary');
+  var confirmNote = document.getElementById('authConfirmSub');
+  var confirmError = document.getElementById('authConfirmError');
+  var confirmBtn = document.getElementById('authConfirmBtn');
+  var confirmBack = document.getElementById('authConfirmBack');
+  var confirmSelection = null;
+  var dots = Array.prototype.slice.call(document.querySelectorAll('.auth-progress-dot'));
+  var stepLabel = document.getElementById('authStepLabel');
+  var form = document.getElementById('authEmailForm');
+  var emailInput = document.getElementById('authEmail');
+  var emailError = document.getElementById('authEmailError');
+  var passwordInput = document.getElementById('authPassword');
+  var passwordError = document.getElementById('authPasswordError');
+  var levelOptions = Array.prototype.slice.call(document.querySelectorAll('#authStep2 .auth-option'));
+  var gradeBox = document.getElementById('authGradeOptions');
+  var summaryBox = document.getElementById('authSummary');
+  var back2 = document.getElementById('authBack2');
+  var back3 = document.getElementById('authBack3');
+  var restartBtn = document.getElementById('authRestart');
+
+  var CHECK_SVG = '<svg class="auth-option-check" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function t(key, fallback) {
+    var L = window.LysnaI18n;
+    var lang = document.documentElement.lang;
+    var dict = (L && L.dictionaries && L.dictionaries[lang] && Object.keys(L.dictionaries[lang]).length)
+      ? L.dictionaries[lang]
+      : (L && L.dictionaries && L.dictionaries.en) || {};
+    return dict[key] || fallback;
+  }
+
+  var answers = { email: '', level: '', grade: '' };
+  try {
+    var saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      answers.email = saved.email || '';
+      answers.level = saved.level || '';
+      answers.grade = saved.grade || '';
+    }
+  } catch (e) {}
+
+  function saveAnswers() {
+    var lang = document.documentElement.lang || 'en';
+    var payload = {
+      email: answers.email,
+      level: answers.level,
+      grade: answers.grade,
+      lang: lang,
+      at: new Date().toISOString()
+    };
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {}
+    /* Local hint only - never sent as identity. The curriculum is saved
+       once, after confirmation, through POST /api/onboarding/curriculum. */
+  }
+
+  function gradeKeyFor(value) {
+    var list = GRADES[answers.level] || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i][0] === value) return list[i][1];
+    }
+    return '';
+  }
+
+  function showStep(n) {
+    steps.forEach(function (stepEl, i) {
+      stepEl.classList.toggle('is-active', i === n - 1);
+    });
+    dots.forEach(function (dot, i) {
+      dot.classList.toggle('is-active', i < n);
+    });
+    stepLabel.textContent = n >= 5
+      ? t('su.progDone', 'Done')
+      : t('su.prog' + Math.min(n, 3), 'Step ' + Math.min(n, 3) + ' of 3');
+    if (n === 5) renderSummary();
+    var focusTarget = steps[n - 1].querySelector('input, button, a');
+    if (focusTarget) focusTarget.focus({ preventScroll: true });
+  }
+
+  /* Build the grade option buttons for the chosen stage. Rebuilt on
+     language change too, so the labels follow the active dictionary. */
+  function buildGradeOptions() {
+    var list = GRADES[answers.level] || [];
+    gradeBox.innerHTML = '';
+    list.forEach(function (entry) {
+      var btn = document.createElement('button');
+      btn.className = 'auth-option';
+      btn.type = 'button';
+      btn.setAttribute('data-grade', entry[0]);
+      var label = document.createElement('span');
+      label.textContent = t(entry[1], entry[0]);
+      btn.appendChild(label);
+      btn.insertAdjacentHTML('beforeend', CHECK_SVG);
+      btn.addEventListener('click', function () {
+        Array.prototype.forEach.call(gradeBox.children, function (other) {
+          other.classList.remove('is-picked');
+        });
+        btn.classList.add('is-picked');
+        answers.grade = entry[0];
+        saveAnswers();
+        renderConfirm();
+        window.setTimeout(function () { showStep(4); }, 320);
+      });
+      gradeBox.appendChild(btn);
+    });
+  }
+
+  function renderSummary() {
+    var rows = [
+      [t('su.sumEmail', 'Email'), answers.email],
+      [t('su.sumLevel', 'School stage'), t(LEVEL_KEYS[answers.level] || '', answers.level)]
+    ];
+    if (answers.grade) {
+      rows.push([t('su.sumGrade', 'Grade'), t(gradeKeyFor(answers.grade), answers.grade)]);
+    }
+    summaryBox.innerHTML = '';
+    rows.forEach(function (row) {
+      var wrap = document.createElement('div');
+      var dt = document.createElement('dt');
+      var dd = document.createElement('dd');
+      dt.textContent = row[0];
+      dd.textContent = row[1];
+      wrap.appendChild(dt);
+      wrap.appendChild(dd);
+      summaryBox.appendChild(wrap);
+    });
+  }
+
+  /* Confirmation step: show the exact selection and warn that it locks.
+     Nothing is written to the account until the student presses Confirm. */
+  function renderConfirm() {
+    if (!confirmSummary) { return; }
+    confirmError.hidden = true;
+    confirmSummary.innerHTML = '';
+    var isUni = answers.level === 'university' || answers.level === 'postgraduate' || answers.level === 'other';
+    var rows = [];
+    if (isUni) {
+      confirmSelection = { level: 'university' };
+      rows.push([t('su.sumLevel', 'School stage'), t(LEVEL_KEYS[answers.level] || '', answers.level)]);
+      confirmNote.textContent = t('su.uniNote', 'You will have Chat and the Whiteboard, but school curricula will not appear.');
+    } else {
+      var target = window.LysnaLessons && LysnaLessons.r2TargetForGrade
+        ? LysnaLessons.r2TargetForGrade(answers.grade)
+        : null;
+      confirmSelection = target ? { level: 'school', stage: target.stage, className: target.className } : null;
+      rows.push([t('su.sumLevel', 'School stage'), t(LEVEL_KEYS[answers.level] || '', answers.level)]);
+      if (answers.grade) { rows.push([t('su.sumGrade', 'Grade'), t(gradeKeyFor(answers.grade), answers.grade)]); }
+      confirmNote.textContent = t('su.confirmNote', 'This choice cannot be changed by you later.');
+    }
+    rows.forEach(function (row) {
+      var wrap = document.createElement('div');
+      var dt = document.createElement('dt');
+      var dd = document.createElement('dd');
+      dt.textContent = row[0];
+      dd.textContent = row[1];
+      wrap.appendChild(dt);
+      wrap.appendChild(dd);
+      confirmSummary.appendChild(wrap);
+    });
+    confirmBtn.disabled = !confirmSelection;
+  }
+
+  if (confirmBtn) {
+    confirmBtn.addEventListener('click', function () {
+      if (!confirmSelection || !window.LysnaApi || !window.LysnaApi.confirmCurriculum) { return; }
+      confirmBtn.disabled = true;
+      window.LysnaApi.confirmCurriculum(confirmSelection).then(function (res) {
+        confirmBtn.disabled = false;
+        if (res && res.ok && res.data && res.data.ok) {
+          saveAnswers();
+          showStep(5);
+          return;
+        }
+        /* Already locked on the server (repeat sign-up with the same
+           email): restore the existing onboarding instead of an error. */
+        if (res && res.status === 409 && res.data && res.data.locked) {
+          saveAnswers();
+          showStep(5);
+          return;
+        }
+        confirmError.hidden = false;
+        confirmError.textContent = res && res.status === 401
+          ? t('su.signInRequired', 'Please sign in first.')
+          : ((res && res.data && res.data.error) || t('su.confirmError', 'Could not save. Please try again.'));
+      });
+    });
+  }
+  if (confirmBack) {
+    confirmBack.addEventListener('click', function () {
+      var uni = answers.level === 'university' || answers.level === 'postgraduate' || answers.level === 'other';
+      showStep(uni ? 2 : 3);
+    });
+  }
+
+  // Step 1: email + password. A new email creates the account; an existing
+  // email signs in with the same password, restoring its onboarding.
+  var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  function showEmailError(message) {
+    emailInput.classList.add('is-error');
+    emailError.hidden = false;
+    if (message) emailError.textContent = message;
+    emailInput.focus();
+  }
+  function showPasswordError(message) {
+    passwordInput.classList.add('is-error');
+    passwordError.hidden = false;
+    if (message) passwordError.textContent = message;
+    passwordInput.focus();
+  }
+  function afterSignIn(data) {
+    var account = data && data.account;
+    if (account && account.onboarded) {
+      /* This email already finished onboarding: same state, back to chat. */
+      window.location.href = 'chat.html';
+      return;
+    }
+    showStep(2);
+  }
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var value = emailInput.value.trim();
+    var password = passwordInput.value;
+    if (!EMAIL_RE.test(value)) {
+      showEmailError();
+      return;
+    }
+    if (!password || password.length < 8) {
+      showPasswordError();
+      return;
+    }
+    emailInput.classList.remove('is-error');
+    emailError.hidden = true;
+    passwordInput.classList.remove('is-error');
+    passwordError.hidden = true;
+    answers.email = value;
+    saveAnswers();
+
+    var submitBtn = form.querySelector('button[type="submit"]');
+    if (!window.LysnaApi || !window.LysnaApi.signup) {
+      showStep(2);
+      return;
+    }
+    if (submitBtn) submitBtn.disabled = true;
+    window.LysnaApi.signup({
+      email: value,
+      password: password,
+      lang: document.documentElement.lang || 'en'
+    }).then(function (res) {
+      if (res && res.ok && res.data && res.data.ok) {
+        if (submitBtn) submitBtn.disabled = false;
+        afterSignIn(res.data);
+        return;
+      }
+      /* Existing account: sign in with the same email + password. */
+      if (res && res.status === 409 && window.LysnaApi.login) {
+        return window.LysnaApi.login({ email: value, password: password }).then(function (loginRes) {
+          if (submitBtn) submitBtn.disabled = false;
+          if (loginRes && loginRes.ok && loginRes.data && loginRes.data.ok) {
+            afterSignIn(loginRes.data);
+            return;
+          }
+          showPasswordError(t('su.wrongPassword', 'Wrong password for this email.'));
+        });
+      }
+      if (submitBtn) submitBtn.disabled = false;
+      showEmailError(t('su.signupError', 'Could not create your account. Please try again.'));
+    });
+  });
+  emailInput.addEventListener('input', function () {
+    emailInput.classList.remove('is-error');
+    emailError.hidden = true;
+  });
+  passwordInput.addEventListener('input', function () {
+    passwordInput.classList.remove('is-error');
+    passwordError.hidden = true;
+  });
+
+  // Step 2: tapping a stage advances automatically (no Next button).
+  // "Other" has no grades, so it skips step 3 and goes to the success screen.
+  levelOptions.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      levelOptions.forEach(function (other) { other.classList.remove('is-picked'); });
+      btn.classList.add('is-picked');
+      answers.level = btn.getAttribute('data-level');
+      answers.grade = '';
+      saveAnswers();
+      window.setTimeout(function () {
+        if (answers.level === 'university' || answers.level === 'postgraduate' || answers.level === 'other') {
+          /* No school grade to pick: confirm the (university-style) access. */
+          renderConfirm();
+          showStep(4);
+        } else {
+          buildGradeOptions();
+          showStep(3);
+        }
+      }, 320);
+    });
+  });
+
+  // Back links: step 3 -> step 2, step 2 -> step 1
+  back2.addEventListener('click', function () { showStep(1); });
+  back3.addEventListener('click', function () { showStep(2); });
+
+  // Success screen: start over
+  restartBtn.addEventListener('click', function () {
+    answers.email = '';
+    answers.level = '';
+    answers.grade = '';
+    try { window.localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+    emailInput.value = '';
+    levelOptions.forEach(function (other) { other.classList.remove('is-picked'); });
+    gradeBox.innerHTML = '';
+    showStep(1);
+  });
+
+  // Rebuild dynamic labels if the language changes while on the flow
+  window.addEventListener('lysna:lang', function () {
+    if (answers.level && GRADES[answers.level]) buildGradeOptions();
+    if (steps[3].classList.contains('is-active')) renderSummary();
+  });
+
+  // Prefill the email if the flow was done before on this device
+  if (answers.email) emailInput.value = answers.email;
+
+  // Carry the language choice into site links (?lang=ar)
+  var langParam = new URLSearchParams(window.location.search).get('lang');
+  if (langParam && langParam !== 'en') {
+    document.querySelectorAll('a[href="index.html"], a[href="chat.html"]').forEach(function (a) {
+      a.setAttribute('href', a.getAttribute('href') + '?lang=' + encodeURIComponent(langParam));
+    });
+  }
+
+  if (window.LysnaI18n) {
+    window.LysnaI18n.applyFromUrl();
+    stepLabel.textContent = t('su.prog1', 'Step 1 of 3');
+  }
+})();

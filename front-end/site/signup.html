@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Get started: Lysna</title>
+  <meta name="description" content="Join Lysna early access: your AI whiteboard tutor." />
+  <link rel="icon" type="image/png" href="images/favicon.png" />
+  <link rel="apple-touch-icon" href="images/apple-touch-icon.png" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script src="js/i18n-resolve.js"></script>
+  <script>try{LysnaI18nResolve.applyDocumentLang();}catch(e){}</script>
+  <script>try{if(localStorage.getItem("lysna-theme")==="night"){document.documentElement.setAttribute("data-theme","night");document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll('img[src*="lysna-wordmark"]').forEach(function(i){i.src="images/lysna-wordmark-light.png";});});}}catch(e){}</script>
+  <script>
+    (function () {
+      function applyTheme(t) {
+        var night = t === 'night';
+        if (night) document.documentElement.setAttribute('data-theme', 'night');
+        else document.documentElement.removeAttribute('data-theme');
+        document.querySelectorAll('img[src*="lysna-wordmark"]').forEach(function (i) {
+          i.src = night ? 'images/lysna-wordmark-light.png' : 'images/lysna-wordmark.png';
+        });
+        document.querySelectorAll('.theme-toggle').forEach(function (b) {
+          b.setAttribute('aria-pressed', night ? 'true' : 'false');
+        });
+      }
+      document.addEventListener('DOMContentLoaded', function () {
+        var cur = 'day';
+        try { cur = localStorage.getItem('lysna-theme') === 'night' ? 'night' : 'day'; } catch (e) {}
+        applyTheme(cur);
+        document.querySelectorAll('.theme-toggle').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var next = document.documentElement.getAttribute('data-theme') === 'night' ? 'day' : 'night';
+            try { localStorage.setItem('lysna-theme', next); } catch (e) {}
+            applyTheme(next);
+          });
+        });
+      });
+    })();
+  </script>
+  <link rel="stylesheet" href="css/auth-entry-v1.css" />
+  <link rel="stylesheet" href="css/auth-country-v1.css" />
+  <style>.auth-entry-create .auth-logo .nav-logo-img { width: auto; }</style>
+</head>
+<body class="auth-body auth-entry-create" data-auth-mode="create">
+
+  <!-- Full-page photo background behind a glass form card.
+       Step 1: email + password (new email creates the account, existing
+       email signs in). Step 2: school stage. Step 3: exact grade (Iraqi
+       system; skipped for university, postgraduate and "Other").
+       Confirmation locks the curriculum on the backend.
+       Tapping an option advances on its own (no Next button), and each
+       step after the first has a Back link. The browser keeps a local
+       hint in localStorage; the account and curriculum live in D1. -->
+
+  <main class="auth-card">
+    <div class="auth-main">
+      <div class="auth-top">
+        <a class="nav-logo auth-logo" href="index.html" aria-label="Lysna home">
+          <img class="nav-logo-img" src="images/lysna-wordmark.png" alt="Lysna" width="88" height="32" />
+        </a>
+        <div class="auth-top-actions">
+          <div class="lang-select auth-lang-wrap">
+            <button class="lang-select-btn nav-lang-toggle auth-lang" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Choose language">
+              <svg class="lang-globe" viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 12h17M12 3.5c-4.9 4.8-4.9 12.2 0 17 4.9-4.8 4.9-12.2 0-17Z" stroke="currentColor" stroke-width="1.5"/></svg>
+                        <span class="lang-current">عربي</span>
+                        <svg class="lang-caret" viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="lang-menu" role="listbox" hidden>
+                      <a class="lang-option" role="option" href="?lang=en" data-lang="en">English</a>
+                      <a class="lang-option" role="option" href="?lang=ar" data-lang="ar">العربية</a>
+                      <a class="lang-option" role="option" href="?lang=de" data-lang="de">Deutsch</a>
+                    </div>
+          </div>
+
+        </div>
+        <a class="auth-back" href="index.html"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span data-i18n="su.back">Back to site</span></a>
+      </div>
+
+      <div class="auth-progress" aria-hidden="true">
+        <span class="auth-progress-dot is-active" data-dot="1"></span>
+        <span class="auth-progress-dot" data-dot="2"></span>
+        <span class="auth-progress-dot" data-dot="3"></span>
+        <span class="auth-step-label" id="authStepLabel">Step 1 of 3</span>
+      </div>
+
+      <!-- Step 1: email -->
+      <section class="auth-step is-active" id="authStep1" aria-labelledby="authTitle1">
+        <h1 class="auth-title" id="authTitle1" data-i18n="entry.createTitle">Create account</h1>
+        <p class="auth-sub" data-i18n="entry.createCountrySub">Enter your details and choose your country.</p>
+        <form class="auth-form" id="authEmailForm" novalidate>
+          <label class="sr-only" for="authEmail" data-i18n="su.email">Email address</label>
+          <input class="auth-input" type="email" id="authEmail" name="email" autocomplete="email"
+                 placeholder="you@example.com" data-i18n-ph="su.emailPh" required />
+          <p class="auth-error" id="authEmailError" hidden data-i18n="su.emailError">Please enter a valid email address.</p>
+          <label class="sr-only" for="authPassword" data-i18n="su.password">Password</label>
+          <input class="auth-input" type="password" id="authPassword" name="password"
+                 autocomplete="new-password" placeholder="At least 8 characters"
+                 data-i18n-ph="su.passwordPh" minlength="8" required />
+          <p class="auth-error" id="authPasswordError" hidden data-i18n="su.passwordError">Use at least 8 characters.</p>
+          <div class="auth-country-field">
+            <label class="auth-country-label" for="authCountry">
+              <span data-i18n="entry.country">Country</span>
+            </label>
+            <span class="auth-country-select">
+              <select class="auth-input" id="authCountry" name="country" autocomplete="country" aria-describedby="authCountryError" required>
+                <option value="" data-i18n="entry.countryPlaceholder" disabled selected>Choose your country</option>
+              </select>
+              <svg class="auth-country-caret" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <p class="auth-error" id="authCountryError" aria-live="polite" hidden data-i18n="entry.countryError">Select your country to continue.</p>
+          </div>
+          <button class="btn btn-primary btn-lg" type="submit">
+            <span data-i18n="su.continue">Continue</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M5 12h14m0 0-6-6m6 6-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        <div class="auth-switch"><span data-i18n="entry.createPrompt"></span><a class="btn btn-outline auth-switch-btn" href="signin.html" data-i18n="entry.createLink">Sign in</a></div>
+        </form>
+      </section>
+
+      <!-- Step 2: school level (tap = advance, no Next button) -->
+      <section class="auth-step" id="authStep2" aria-labelledby="authTitle2">
+        <h2 class="auth-title" id="authTitle2" data-i18n="su.title2">Where are you in school?</h2>
+        <p class="auth-sub" data-i18n="su.sub2">So Lysna can match your level from day one.</p>
+        <div class="auth-options" role="listbox" aria-label="School level">
+          <button class="auth-option" type="button" data-level="primary">
+            <span data-i18n="su.level1">Primary school</span>
+            <svg class="auth-option-check" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="auth-option" type="button" data-level="middle">
+            <span data-i18n="su.level2">Intermediate school (middle)</span>
+            <svg class="auth-option-check" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="auth-option" type="button" data-level="high">
+            <span data-i18n="su.level3">Preparatory school (high)</span>
+            <svg class="auth-option-check" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="auth-option" type="button" data-level="university">
+            <span data-i18n="su.level4">University</span>
+            <svg class="auth-option-check" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="auth-option" type="button" data-level="postgraduate">
+            <span data-i18n="su.level5">Postgraduate</span>
+            <svg class="auth-option-check" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="auth-option" type="button" data-level="other">
+            <span data-i18n="su.level6">Other</span>
+            <svg class="auth-option-check" viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <button class="auth-step-back" type="button" id="authBack2">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M19 12H5m0 0 6-6m-6 6 6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span data-i18n="su.backStep">Back</span>
+        </button>
+      </section>
+
+      <!-- Step 3: exact grade (Iraqi system; tap = advance, no Next button).
+           Options are built by js/signup.js from the chosen stage.
+           Skipped entirely when the stage is "Other". -->
+      <section class="auth-step" id="authStep3" aria-labelledby="authTitle3">
+        <h2 class="auth-title" id="authTitle3" data-i18n="su.title3">Which grade are you in?</h2>
+        <p class="auth-sub" data-i18n="su.sub3">Pick your current grade so lessons start at the right level.</p>
+        <div class="auth-options" id="authGradeOptions" role="listbox" aria-label="Grade"></div>
+        <button class="auth-step-back" type="button" id="authBack3">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M19 12H5m0 0 6-6m-6 6 6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span data-i18n="su.backStep">Back</span>
+        </button>
+      </section>
+
+      <!-- Step 4: confirmation - the ONLY place the curriculum is saved -->
+      <section class="auth-step" id="authStepConfirm" aria-labelledby="authConfirmTitle">
+        <h2 class="auth-title" id="authConfirmTitle" data-i18n="su.confirmTitle">Confirm your curriculum</h2>
+        <p class="auth-sub" id="authConfirmSub" data-i18n="su.confirmNote">This choice cannot be changed by you later.</p>
+        <dl class="auth-summary" id="authConfirmSummary"></dl>
+        <p class="auth-error" id="authConfirmError" hidden></p>
+        <div class="auth-actions">
+          <button class="btn btn-primary" type="button" id="authConfirmBtn" data-i18n="su.confirmBtn">Confirm</button>
+          <button class="btn btn-outline" type="button" id="authConfirmBack" data-i18n="su.backStep">Back</button>
+        </div>
+      </section>
+
+      <!-- Step 5: success -->
+      <section class="auth-step" id="authStep4" aria-labelledby="authTitle4">
+        <div class="auth-success">
+          <div class="auth-success-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="34" height="34" fill="none"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <h2 class="auth-title" id="authTitle4" data-i18n="su.title4">You're on the list!</h2>
+          <p class="auth-sub" data-i18n="su.sub4">Thanks for joining Lysna early access.</p>
+          <dl class="auth-summary" id="authSummary"></dl>
+          <p class="auth-note" data-i18n="su.demo">Demo flow: your answers stay in this browser, nothing is sent anywhere yet.</p>
+          <div class="auth-actions">
+            <a class="btn btn-primary" href="chat.html" data-i18n="su.openChat">Open your tutor chat</a>
+            <button class="btn btn-outline" type="button" id="authRestart" data-i18n="su.restart">Start over</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="js/i18n.js"></script>
+  <script src="js/api-client.js"></script>
+  <script src="js/lessons.js"></script>
+  <script src="js/auth-entry-text-v1.js"></script>
+  <script src="js/auth-country-v1.js"></script>
+  <script src="js/auth-entry-v2.js"></script>
+</body>
+</html>

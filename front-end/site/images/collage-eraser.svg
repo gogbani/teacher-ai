@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 72" role="presentation">
+  <defs>
+    <linearGradient id="er-pink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd9e6"/>
+      <stop offset=".55" stop-color="#f6b3cb"/>
+      <stop offset="1" stop-color="#d97fa2"/>
+    </linearGradient>
+    <linearGradient id="er-blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dfe9ff"/>
+      <stop offset=".55" stop-color="#aec6ef"/>
+      <stop offset="1" stop-color="#7f9bd1"/>
+    </linearGradient>
+    <linearGradient id="er-yellow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff6c4"/>
+      <stop offset=".55" stop-color="#f0dc8f"/>
+      <stop offset="1" stop-color="#c9ae5c"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="rotate(-14 48 36)">
+    <g transform="skewX(-10)">
+      <rect x="16" y="13" width="58" height="13" rx="6.5" fill="url(#er-pink)"/>
+      <rect x="16" y="25" width="58" height="13" rx="3" fill="url(#er-blue)"/>
+      <rect x="16" y="37" width="58" height="13" rx="6.5" fill="url(#er-yellow)"/>
+      <rect x="16" y="13" width="58" height="37" rx="7" fill="#000" opacity=".06"/>
+      <path d="M23 17.5 h30" stroke="#fff" stroke-opacity=".85" stroke-width="3" stroke-linecap="round"/>
+      <path d="M23 42 h24" stroke="#fff" stroke-opacity=".45" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M16 24.5 h58 M16 36.5 h58" stroke="#4a3a3a" stroke-opacity=".14" stroke-width="1.4"/>
+    </g>
+  </g>
+</svg>

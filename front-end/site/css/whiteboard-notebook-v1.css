@@ -1,0 +1,102 @@
+/* Lesson board only. Existing toolbar sizes, positions and input mechanics are unchanged. */
+@font-face{font-family:Lysna Lesson Arabic;src:url('../fonts/noto-sans-arabic-ui-regular.ttf') format('truetype');font-weight:400 500;font-display:swap}
+@font-face{font-family:Lysna Lesson Arabic;src:url('../fonts/noto-sans-arabic-ui-bold.ttf') format('truetype');font-weight:600 900;font-display:swap}
+.sheet,.sheet-zoom,.wb-export{
+  --wb-paper:#f8f8f5;--wb-text:#17212e;--wb-muted:#536174;
+  --wb-panel:#fff;--wb-border:#e6e8e8;--wb-accent-soft:#ebf0fc;--wb-accent-ink:#254da6;
+  --wb-rule:rgba(89,111,141,.07);--wb-draw-axis:#697d92;--wb-draw-blue:#526a8b;--wb-draw-secondary:#886675;--wb-draw-teal:#50746a;--wb-tri-a:#315c9d;--wb-tri-b:#8a5427;--wb-tri-c:#236953;
+}
+html[data-theme="night"] :is(.sheet,.sheet-zoom,.wb-export){
+  --wb-paper:#151925;--wb-text:#edf2ff;--wb-muted:#b2bdd0;
+  --wb-panel:#222a39;--wb-border:#384459;--wb-accent-soft:#22324f;--wb-accent-ink:#b2c7ff;
+  --wb-rule:rgba(149,177,227,.09);--wb-draw-axis:#9ab0ca;--wb-draw-blue:#aebed6;--wb-draw-secondary:#c5a7b5;--wb-draw-teal:#9dbdb1;--wb-tri-a:#9cbcf3;--wb-tri-b:#e6bb87;--wb-tri-c:#88cbb0;
+}
+.sheet {background:var(--wb-paper);color:var(--wb-text)}
+.sheet::before,.sheet::after,.sheet-step::after{content:none}
+.sheet :is(.wb-lesson-title,.sheet-q,.sheet-step p), .wb-export :is(.wb-lesson-title,.sheet-q,.sheet-step p){font-family:Outfit,'Lysna Lesson Arabic',sans-serif;line-height:1.55;overflow-wrap:anywhere}
+html[dir="rtl"] :is(.sheet,.wb-export) :is(.wb-lesson-title,.sheet-q,.sheet-step p){font-family:'Lysna Lesson Arabic',sans-serif}
+.wb-main{width:min(100%,832px);margin-inline:auto}
+.wb-lesson-head{gap:10px;margin:0}
+.wb-lesson-meta{order:-1}
+.wb-lesson-meta:empty,.sheet-card-body:empty{display:none}
+.wb-lesson-title{font-size:clamp(1.7rem,3.75vw,3.35rem);font-weight:800;color:var(--wb-text);line-height:1.34!important}
+.wb-meta-chip,.wb-subject-chip{color:var(--wb-muted);border-color:var(--wb-border);background:var(--wb-accent-soft)}
+.wb-meta-chip:hover{color:var(--wb-accent-ink);background:var(--wb-accent-soft)}
+.sheet-q{font-weight:400;color:var(--wb-muted);font-size:clamp(.95rem,1.55vw,1.32rem)!important}
+.wb-lesson-content{min-width:0}
+.sheet-steps{gap:clamp(19px,2.5vw,34px);min-width:0}
+.sheet-step{padding-bottom:0;gap:clamp(11px,1.5vw,20px)}
+.sheet-num{width:32px;height:32px;border-radius:11px;background:var(--wb-accent-soft);color:var(--wb-accent-ink)}
+.sheet-step p{font-weight:500;color:var(--wb-text);font-size:clamp(.95rem,1.35vw,1.22rem)!important}
+.wb-drawing{display:grid;place-items:center;min-width:0;margin-top:24px;padding:14px 0;background:repeating-linear-gradient(to bottom,var(--wb-rule) 0 1px,transparent 1px 24px)}
+.wb-drawing[hidden]{display:none}
+.wb-drawing .wb-drawing-tile{display:block;width:min(100%,242px);margin:auto;max-height:none;aspect-ratio:320/180;background:transparent;border:0;border-radius:8px;box-shadow:none;overflow:visible}
+.wb-drawing .wb-drawing-tile svg{height:100%;max-height:none;background:transparent;object-fit:contain}
+.wb-drawing .wb-drawing-tile:is(:focus-visible,:hover){outline:2px solid var(--wb-draw-blue);outline-offset:4px}
+.sheet-zoom .illus-svg{background:var(--wb-paper)}
+.wb-caption p,.wb-gesture-hint{color:var(--wb-muted)}
+:is(.sheet,.wb-export) :is(.wb-formula,.wb-table,.wb-table th,.wb-implicit-card,.sheet-file,.wb-rail-card){background:var(--wb-accent-soft);border-color:var(--wb-border);color:var(--wb-text)}
+:is(.sheet,.wb-export) :is(.wb-implicit-q,.wb-rail-card figcaption,.wb-implicit-ans){color:var(--wb-text)}
+:is(.sheet,.wb-export) :is(.wb-table td,.wb-table th){border-color:var(--wb-border)}
+:is(.sheet,.wb-export) .wb-implicit-ans{background:var(--wb-panel)}
+html[data-theme="night"] .sheet :is(.wb-menu,.wb-pill,.wb-btn,.wb-follow-pill,.wb-composer,.wb-chat,.wb-vol-pop){color:var(--wb-text);background:var(--wb-panel);border-color:var(--wb-border);box-shadow:none}
+html[data-theme="night"] .sheet :is(.wb-pill-btn,.wb-chat-input){color:var(--wb-text)}
+html[data-theme="night"] .sheet :is(.wb-btn.is-on,.wb-chat-toggle){background:var(--wb-accent-soft);color:var(--wb-accent-ink)}
+html[data-theme="night"] .sheet .wb-composer .wb-chat-send{background:#617bd5;color:#fff}
+html[data-theme="night"] .sheet .wb-follow-pill.is-following{border-color:#68bcb1}
+html[data-theme="night"] .sheet .wb-live-dot{background:#7bd5bc}
+html[data-theme="night"] .sheet .wb-chat-input::placeholder{color:var(--wb-muted)}
+html[data-theme="night"] .sheet :is(.wb-menu,.wb-pill-btn,.wb-btn):hover{background:#303b50}
+@media (min-width:900px){
+ .sheet-canvas{padding-top:clamp(102px,9vw,128px);grid-template-columns:minmax(0,1fr)}
+ .sheet-canvas.has-rail{grid-template-columns:clamp(116px,11vw,180px) minmax(0,1fr) clamp(116px,11vw,180px);gap:clamp(14px,2vw,32px)}
+ .sheet-canvas.has-rail .wb-rail{grid-column:1;grid-row:1}
+ .sheet-canvas.has-rail .wb-main{grid-column:2}
+ .wb-lesson-content.has-drawing{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:clamp(20px,3vw,44px);align-items:start;margin-top:18px}
+ .wb-drawing{margin-top:0;padding:12px 0}
+ .wb-drawing .wb-drawing-tile{width:min(100%,380px)}
+ .sheet-num{width:39px;height:39px;border-radius:13px}
+}
+@media(max-width:899px){.sheet-canvas{padding-inline:19px;padding-top:86px}.wb-lesson-title{font-size:clamp(1.55rem,7.2vw,2.45rem)}}
+
+html[data-theme="night"] #sheet .wb-hover-label{color:var(--wb-text);background:var(--wb-panel);border-color:var(--wb-border);box-shadow:none}
+
+/* Keep the diagram in one pen color. Colored marks belong to the content they denote. */
+.sheet,.sheet-zoom,.wb-export{
+ --wb-paper:#f3f2fc;--wb-ink:#29263d;--wb-heading-rule:#76649d;--wb-green:#216d62;--wb-marker:#ffda51;
+ --wb-dot:rgba(102,86,154,.19);--wb-draw-axis:var(--wb-ink);--wb-draw-blue:var(--wb-ink);
+ --wb-draw-secondary:#4497ed;--wb-draw-teal:#4497ed;--wb-rule:rgba(109,111,161,.06);
+}
+html[data-theme="night"] :is(.sheet,.sheet-zoom,.wb-export){
+ --wb-paper:#171b23;--wb-ink:#eae8f5;--wb-heading-rule:#a697cd;--wb-green:#91d5bd;--wb-marker:#f8d453;
+ --wb-dot:rgba(168,156,211,.23);--wb-draw-axis:var(--wb-ink);--wb-draw-blue:var(--wb-ink);
+ --wb-draw-secondary:#7bb7f2;--wb-draw-teal:#7bb7f2;
+}
+.sheet .wb-lesson-title,.wb-export .wb-lesson-title{color:var(--wb-ink);line-height:1.45!important;font-size:clamp(1.65rem,3.1vw,2.85rem)}
+.wb-lesson-title::after{content:'';display:block;width:min(45%,10ch);height:3px;margin-top:3px;border-radius:50% 65% 45% 40%;background:var(--wb-heading-rule);transform:rotate(-1deg)}
+.sheet .sheet-step p,.wb-export .sheet-step p{color:var(--wb-ink);line-height:1.7}
+:is(.sheet,.wb-export) .wb-formula{position:relative;background:none;border:0;box-shadow:none;padding:1px 10px 9px;color:var(--wb-green)}
+:is(.sheet,.wb-export) .wb-formula.is-final{background:linear-gradient(178deg,transparent 12%,var(--wb-marker) 14% 74%,transparent 77%);border:0;color:#285a48;box-shadow:none}
+:is(.sheet,.wb-export) .wb-formula::after{content:'';display:block;height:5px;position:absolute;inset-inline:4px;bottom:1px;background:var(--wb-green);mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='5' viewBox='0 0 18 5'%3E%3Cpath d='M0 2.5 Q2.25 0 4.5 2.5 T9 2.5 T13.5 2.5 T18 2.5' fill='none' stroke='black' stroke-width='1.15'/%3E%3C/svg%3E") left center/18px 5px repeat-x}
+.wb-drawing{background-image:radial-gradient(circle,var(--wb-dot) .75px,transparent 1px),repeating-linear-gradient(to bottom,var(--wb-rule) 0 1px,transparent 1px 24px);background-size:16px 16px,auto}
+.illus-svg :is(.wb-tri-a,.wb-tri-b,.wb-tri-c){color:var(--wb-ink,#29263d)}
+.illus-svg .wb-tri-edge{stroke-width:2.45;stroke-linejoin:round;stroke-linecap:round}
+.illus-svg .wb-tri-leader{stroke-width:1.15;stroke-linecap:round;stroke-dasharray:2.5 3.5;opacity:.55}
+.illus-svg :is(.wb-tri-a,.wb-tri-b,.wb-tri-c) text{font-family:'Lysna Lesson Arabic',sans-serif;font-size:12px;font-weight:700;paint-order:stroke fill;stroke:var(--wb-paper,#f3f2fc);stroke-width:2px;stroke-linejoin:round}
+@media(max-width:899px){.sheet .wb-lesson-title,.wb-export .wb-lesson-title{font-size:clamp(1.65rem,6.3vw,2.45rem)}.sheet .sheet-steps,.wb-export .sheet-steps{gap:16px}.wb-drawing{margin-top:18px}}
+
+/* The real microphone button now sits beside Send within the input bar. */
+.sheet .wb-composer .wb-mic{flex:none;inline-size:44px;block-size:44px;color:#465475;background:transparent;border:0;box-shadow:none}
+.sheet .wb-composer .wb-mic:hover{background:#edf0fa}
+.sheet .wb-composer .wb-mic.is-on{background:#ffe9e9;color:#ae3030}
+.sheet .wb-composer .wb-mic:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+html[data-theme="night"] .sheet .wb-composer .wb-mic{color:#c1cce5;background:transparent}
+html[data-theme="night"] .sheet .wb-composer .wb-mic:hover{background:#303b50}
+html[data-theme="night"] .sheet .wb-composer .wb-mic.is-on{background:#58343e;color:#ffd0d5}
+
+/* The same Chat session drawer opens above, rather than closing, the board. */
+.app.is-board-drawer #backdrop{z-index:106}
+.app.is-board-drawer #side{z-index:107}
+.app.is-board-drawer .recent:has([data-i18n]){display:none}
+.app.is-board-drawer .recent[aria-current="true"]{background:var(--blue-soft,#e8edfc);color:var(--ink)}
+html[data-theme="night"] .app.is-board-drawer .recent[aria-current="true"]{background:#303c60;color:#edf2ff}

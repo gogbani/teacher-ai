@@ -1,0 +1,590 @@
+/* Lysna board ink. Content is built from lesson blocks, never rendered as model HTML. */
+(function () {
+  'use strict';
+  var NS = 'http://www.w3.org/2000/svg';
+  function html(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function shape(tag, attrs, parent) {
+    var node = document.createElementNS(NS, tag);
+    Object.keys(attrs).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+  function canvas(w, h, parent) {
+    return shape('svg', { viewBox: '0 0 ' + w + ' ' + h, 'aria-hidden': 'true', focusable: 'false', direction: 'ltr' }, parent);
+  }
+  function beat(el, mode, weight) {
+    el.dataset.ink = mode;
+    el.dataset.inkWeight = weight || 1;
+    return el;
+  }
+  function path(parent, d, color, weight, width) {
+    return beat(shape('path', { d: d, class: 'ink-stroke' + (color ? ' ink-' + color : ''), pathLength: '1', 'stroke-width': width || 2.4 }, parent), 'stroke', weight);
+  }
+  function wash(parent, d, color, weight) {
+    return beat(shape('path', { d: d, class: 'ink-wash ink-' + color }, parent), 'fill', weight);
+  }
+  function point(parent, x, y, color) {
+    wash(parent, 'M' + (x-5) + ' ' + (y-2) + ' q2 -6 8 -4 q6 4 3 9 q-5 5 -10 1 Z', color, .32);
+    path(parent, 'M' + (x-5) + ' ' + (y-2) + ' q2 -6 8 -4 q6 4 3 9 q-5 5 -10 1 Z', color, .6, 1.8);
+  }
+  function label(parent, x, y, text, color, size) {
+    if (!text) return;
+    var ar = /[\u0600-\u06ff]/.test(text);
+    var node = shape('text', { x: x, y: y, 'text-anchor': 'middle', direction: ar ? 'rtl' : 'ltr', class: 'ink-label' + (color ? ' ink-' + color : '') + (ar ? ' ink-label-ar' : ''), 'font-size': size || 21 }, parent);
+    node.textContent = text;
+    beat(node, 'fill', .6);
+  }
+  function connector() {
+    var svg = canvas(34, 34);
+    svg.classList.add('ink-connector');
+    path(svg, 'M14 3 Q8 10 17 17 Q23 23 20 30 M15 25 L20 30 L25 24', 'plum', .6, 2.15);
+    return svg;
+  }
+  function roughRect(x, y, w, h) {
+    var r = Math.min(10, h/4);
+    return 'M' + (x+r) + ' ' + (y+1) + ' Q' + (x+w*.5) + ' ' + (y-1.3) + ' ' + (x+w-r) + ' ' + y
+      + ' Q' + (x+w+1) + ' ' + y + ' ' + (x+w) + ' ' + (y+r+1)
+      + ' Q' + (x+w-1.7) + ' ' + (y+h*.55) + ' ' + (x+w) + ' ' + (y+h-r)
+      + ' Q' + (x+w+.4) + ' ' + (y+h) + ' ' + (x+w-r) + ' ' + (y+h)
+      + ' Q' + (x+w*.5) + ' ' + (y+h+1.5) + ' ' + (x+r) + ' ' + (y+h-1)
+      + ' Q' + x + ' ' + (y+h+.5) + ' ' + x + ' ' + (y+h-r)
+      + ' Q' + (x+1.1) + ' ' + (y+h*.52) + ' ' + x + ' ' + (y+r)
+      + ' Q' + (x-.6) + ' ' + y + ' ' + (x+r) + ' ' + (y+1) + ' Z';
+  }
+  function renderDiagram(diagram, clean, ar, words) {
+    if (!diagram || typeof diagram !== 'object') return null;
+    var kind = diagram.kind;
+    var labels = Array.isArray(diagram.labels) ? diagram.labels.slice(0, 15).map(clean) : [];
+    var values = Array.isArray(diagram.values) ? diagram.values.slice(0, 12) : [];
+    var title = clean(diagram.title);
+    var figure = html('figure', 'ink-diagram ink-diagram-' + (['flow','route','clock','triangle','atom','number_line','cell','pie_chart','graph','bar','bar_chart','line','line_chart','plot'].indexOf(kind) >= 0 ? kind : 'chart'));
+    if (title) figure.appendChild(beat(html('figcaption', 'ink-heading', title), 'write', 1.2));
+    var svg;
+    if (kind === 'route') {
+      var n = Math.min(5, labels.length);
+      if (n < 2) return title ? figure : null;
+      svg = canvas(360, 120, figure);
+      var dir = ar ? -1 : 1;
+      function routeX(i) { return ar ? 318 - i * 276 / (n-1) : 42 + i * 276 / (n-1); }
+      for (var i = 0; i < n; i++) {
+        var x = routeX(i), next = routeX(i+1), y = 62 + (i % 2 ? -5 : 5), ny = 62 + (i % 2 ? 5 : -5);
+        point(svg, x, y, i === n-1 ? 'green' : i === 0 ? 'blue' : 'plum');
+        label(svg, x, 100, labels[i], '', n > 3 ? 17 : 20);
+        if (i < n-1) {
+          var middle = (x + next) / 2;
+          path(svg, 'M' + (x+7*dir) + ' ' + y + ' C' + middle + ' ' + (y+17) + ' ' + middle + ' ' + (ny-25) + ' ' + (next-8*dir) + ' ' + ny, 'blue', 2.5, 3.2);
+          path(svg, 'M' + (next-16*dir) + ' ' + (ny-8) + ' L' + (next-8*dir) + ' ' + ny + ' L' + (next-18*dir) + ' ' + (ny+4), 'blue', .65);
+          label(svg, middle, 37, clean(values[i]), 'blue');
+        }
+      }
+    } else if (kind === 'flow' && labels.some(Boolean)) {
+      var count = Math.min(labels.length, 10);
+      svg = canvas(360, 64 * count, figure);
+      labels.slice(0, count).forEach(function (text, i) {
+        var y = 64*i+5, color = i === count-1 ? 'green' : i % 2 ? 'plum' : 'blue';
+        var d = roughRect(51, y, 258, 37);
+        wash(svg, d, color, .28);
+        path(svg, d, color, 2.7);
+        label(svg, 180, y+25, text, '', text.length > 25 ? 15 : 20);
+        if (i < count-1) path(svg, 'M179 ' + (y+39) + ' q-5 8 0 19 m-6 -5 l6 5 l6 -6', 'plum', .7);
+      });
+    } else if (kind === 'clock') {
+      svg = canvas(360, 145, figure);
+      var face = 'M180 13 C208 12 232 32 232 64 C233 93 208 116 180 115 C150 117 126 93 128 64 C126 35 150 12 180 13 Z';
+      wash(svg, face, 'gold', .6);
+      path(svg, face, 'gold', 2.7, 2.9);
+      for (var t = 0; t < 12; t++) {
+        var a = t*Math.PI/6;
+        path(svg, 'M' + (180+44*Math.sin(a)) + ' ' + (64-44*Math.cos(a)) + ' L' + (180+(t%3 ? 41 : 36)*Math.sin(a)) + ' ' + (64-(t%3 ? 41 : 36)*Math.cos(a)), 'gold', .18, 1.6);
+      }
+      if (values.length && values[0] !== '' && Number.isFinite(Number(values[0]))) {
+        var hours = Number(values[0]), mins = Number(values[1]) || 0;
+        var hourAngle = (hours%12+mins/60)*Math.PI/6, minAngle = mins*Math.PI/30;
+        path(svg, 'M180 64 L' + (180+23*Math.sin(hourAngle)) + ' ' + (64-23*Math.cos(hourAngle)), 'blue', 1.2, 3.3);
+        path(svg, 'M180 64 L' + (180+33*Math.sin(minAngle)) + ' ' + (64-33*Math.cos(minAngle)), 'blue', 1.2, 2.3);
+        point(svg, 180, 64, 'blue');
+      }
+      label(svg, 180, 139, labels[0], 'blue');
+    } else if (kind === 'triangle') {
+      svg = canvas(360, 175, figure);
+      var a1 = ar ? ['ج','أ','ب'] : ['a','b','c'];
+      path(svg, 'M57 143 Q106 83 167 19', 'blue', 2.7);
+      label(svg, 60, 78, labels[1] || a1[1], 'blue');
+      path(svg, 'M167 19 Q235 80 303 143', 'gold', 2.7);
+      label(svg, 301, 78, labels[2] || a1[2], 'gold');
+      path(svg, 'M303 143 Q182 147 57 143', 'green', 2.7);
+      label(svg, 179, 169, labels[0] || a1[0], 'green');
+    } else if (kind === 'number_line') {
+      svg = canvas(360, 103, figure);
+      var pts = (labels.length ? labels : ['−2','−1','0','1','2']).slice(0, 9);
+      path(svg, 'M20 46 Q146 45 339 47 M28 39 L20 46 L28 53 M330 40 L339 47 L331 53', 'blue', 2.7);
+      pts.forEach(function (val, i) {
+        var x = pts.length > 1 ? 43 + i * 274 / (pts.length-1) : 180;
+        path(svg, 'M' + (x-1) + ' 38 Q' + (x+1) + ' 45 ' + x + ' 55', 'blue', .65);
+        label(svg, x, 79, val, 'green');
+      });
+    } else if (kind === 'atom') {
+      svg = canvas(360, 165, figure);
+      var loop = 'M89 78 C88 45 273 45 271 78 C272 107 91 109 89 78 Z';
+      [0, 60, -60].forEach(function (rotation, i) {
+        var stroke = path(svg, loop, ['blue','plum','green'][i], 2.35);
+        stroke.setAttribute('transform', 'rotate(' + rotation + ' 180 78)');
+      });
+      point(svg, 180, 78, 'gold');
+      label(svg, 180, 160, labels[0] || words.nucleus, '');
+    } else if (kind === 'cell') {
+      svg = canvas(360, 175);
+      var membrane = 'M60 88 C55 38 122 13 185 15 C252 12 310 42 306 91 C311 141 243 167 178 164 C110 168 52 139 60 88 Z';
+      wash(svg, membrane, 'plum', .3);
+      path(svg, membrane, 'plum', 2.6);
+      var nucleus = 'M214 58 C240 52 264 68 262 90 C261 112 236 122 216 113 C196 105 191 70 214 58 Z';
+      wash(svg, nucleus, 'gold', .5);
+      path(svg, nucleus, 'gold', 1.4);
+      [[110,60],[136,120],[95,96],[150,70]].forEach(function (p) { point(svg, p[0], p[1], 'blue'); });
+      label(svg, 237, 90, labels[0] || words.nucleus, 'gold', 16);
+      if (labels[1]) label(svg, 110, 168, labels[1], 'blue', 16);
+    } else if (kind === 'pie_chart') {
+      var pie = values.map(Number).filter(function (v) { return Number.isFinite(v) && v >= 0; });
+      if (pie.length < 2) {
+        if (!title && !labels.some(Boolean)) return null;
+        return diagramFallback(figure, labels);
+      }
+      var pieTotal = pie.reduce(function (a, b) { return a + b; }, 0) || 1;
+      var cx = 118, cy = 80, rr = 52, angle = -Math.PI / 2, palette = ['blue', 'plum', 'green', 'gold'];
+      svg = canvas(360, 170);
+      pie.slice(0, 6).forEach(function (v, i) {
+        var a0 = angle, a1 = angle + (v / pieTotal) * Math.PI * 2;
+        angle = a1;
+        var large = a1 - a0 > Math.PI ? 1 : 0;
+        var x0 = cx + rr * Math.cos(a0), y0 = cy + rr * Math.sin(a0);
+        var x1 = cx + rr * Math.cos(a1), y1 = cy + rr * Math.sin(a1);
+        var d = 'M' + cx + ' ' + cy + ' L' + x0 + ' ' + y0 + ' A' + rr + ' ' + rr + ' 0 ' + large + ' 1 ' + x1 + ' ' + y1 + ' Z';
+        wash(svg, d, palette[i % 4], .35);
+        path(svg, d, palette[i % 4], 1.2, 1.9);
+        if (labels[i]) {
+          label(svg, 236, 42 + i * 24, labels[i], palette[i % 4], 16);
+          path(svg, 'M219 ' + (37 + i * 24) + ' q6 -3 11 0 q-5 6 -11 2 Z', palette[i % 4], .4, 1.5);
+        }
+      });
+    } else if (kind === 'graph') {
+      var gNums = values.slice(0, 8).map(function (v) { return v !== '' && v != null ? Number(v) : NaN; });
+      svg = canvas(360, 173);
+      path(svg, 'M32 18 Q30 80 31 143', '', 2.2);
+      path(svg, 'M30 142 Q180 145 338 141', '', 2.2);
+      path(svg, 'M31 18 L26 30 M31 18 L37 28 M338 141 L326 135 M338 141 L327 147', '', .8, 1.9);
+      if (gNums.length > 1 && gNums.every(function (v) { return Number.isFinite(v); })) {
+        var gMax = Math.max.apply(null, gNums.map(Math.abs)) || 1;
+        var gPts = gNums.map(function (v, i) {
+          return [52 + i * (266 / (gNums.length - 1)), 128 - (v / gMax) * 96];
+        });
+        path(svg, gPts.map(function (p, i) { return (i ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' '), 'blue', 2.8);
+        gPts.forEach(function (p) { point(svg, p[0], p[1], 'blue'); });
+      }
+      labels.slice(0, 3).forEach(function (l, i) { label(svg, 300, 38 + i * 26, l, 'plum', 16); });
+    } else {
+      var nums = values.slice(0, 8).map(function (v) { return v !== '' && v != null ? Number(v) : NaN; });
+      if (!nums.length || nums.some(function (v) { return !Number.isFinite(v); })) return title || labels.some(Boolean) ? diagramFallback(figure, labels) : null;
+      svg = canvas(360, 173, figure);
+      var max = Math.max(0, Math.max.apply(null, nums)), min = Math.min(0, Math.min.apply(null, nums));
+      var scale = Math.max(1, Math.abs(max), Math.abs(min));
+      function py(v) { return 132 - ((v/scale - min/scale) / (max/scale - min/scale || 1))*104; }
+      var zero = py(0), spacing = 276 / nums.length;
+      path(svg, 'M24 16 Q26 77 24 137 M25 ' + zero + ' Q156 ' + (zero+.8) + ' 342 ' + zero, '', 2.15);
+      var points = [];
+      nums.forEach(function (v, i) { points.push([50+spacing*(i+.25), py(v)]); });
+      if (kind !== 'bar' && kind !== 'bar_chart' && points.length > 1) {
+        path(svg, points.map(function (xy, i) { return (i ? 'L' : 'M') + xy.join(' '); }).join(' '), 'blue', 3);
+      }
+      points.forEach(function (p, i) {
+        if ((kind === 'bar' || kind === 'bar_chart') && p[1] !== zero) {
+          var bar = roughRect(p[0]-spacing*.24, Math.min(p[1], zero), spacing*.48, Math.max(1, Math.abs(zero-p[1])));
+          wash(svg, bar, 'blue', .3);
+          path(svg, bar, 'blue', 1.3);
+        } else point(svg, p[0], p[1], 'blue');
+        label(svg, p[0], p[1] > zero ? p[1]+14 : p[1]-8, clean(values[i]), 'blue', 14);
+        label(svg, p[0], 162, labels[i], '', 14);
+      });
+    }
+    if (svg) svg.classList.add('ink-figure-svg');
+    var desc = [title].concat(labels, values.map(clean)).filter(Boolean).join('، ');
+    if (desc) {
+      figure.setAttribute('role', 'img');
+      figure.setAttribute('aria-label', desc);
+    }
+    return figure;
+  }
+  function diagramFallback(figure, labels) {
+    var pts = labels.filter(Boolean).slice(0, 6);
+    if (!pts.length) return figure;
+    var svg = canvas(360, 170, figure);
+    var n = pts.length, cx = 180, cy = 82;
+    var rx = n > 3 ? 122 : 104, ry = n > 3 ? 58 : 50;
+    var coords = pts.map(function (_, i) {
+      var a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+      return [cx + rx * Math.cos(a), cy + ry * Math.sin(a)];
+    });
+    if (n >= 3) {
+      path(svg, coords.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' ') + ' Z', 'blue', 2.3);
+    }
+    coords.forEach(function (p, i) {
+      point(svg, p[0], p[1], i % 2 ? 'plum' : 'green');
+      var ox = p[0] - cx, oy = p[1] - cy;
+      var len = Math.sqrt(ox * ox + oy * oy) || 1;
+      label(svg, p[0] + (ox / len) * 24, p[1] + (oy / len) * 24 + 5, pts[i], '', 15);
+    });
+    return figure;
+  }
+  function tableRule(parent, inner) {
+    var svg = canvas(360, 8, parent);
+    svg.classList.add('ink-table-rule');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    path(svg, inner ? 'M0 4 Q94 2.6 172 4.2 T360 4' : 'M0 4 Q96 5.6 180 3.1 T360 4', '', 1.4, 1.65);
+    return svg;
+  }
+  function makeTable(table, clean) {
+    if (!table || !Array.isArray(table.headers) || !table.headers.length) return null;
+    var headers = table.headers;
+    var rows = Array.isArray(table.rows) ? table.rows.filter(Array.isArray) : [];
+    if (headers.length > 4) {
+      // Break very wide tables into readable panels, repeating the row key.
+      var grouped = html('div','ink-table-groups');
+      for (var i = 1; i < headers.length; i += 3) {
+        var pane = makeTable({headers:[headers[0]].concat(headers.slice(i,i+3)),rows:rows.map(function(row) { return [row[0]].concat(row.slice(i,i+3)); }),title:i===1 ? (table.title || table.caption) : ''},clean);
+        grouped.appendChild(pane);
+      }
+      return grouped;
+    }
+    var wrap = html('div', 'ink-table-scroll');
+    var inner = html('div', 'ink-table-board');
+    inner.style.setProperty('--ink-cols', headers.length);
+    var tbl = html('table', 'ink-table');
+    var title = clean(table.title || table.caption);
+    if (title) {
+      wrap.appendChild(beat(html('p', 'ink-heading', title), 'write', 1.1));
+      tbl.setAttribute('aria-label', title);
+    }
+    wrap.appendChild(inner);
+    var thead = html('thead'), tbody = html('tbody');
+    tbl.append(thead, tbody);
+    var sides = canvas(360, 120, inner);
+    sides.classList.add('ink-table-sides');
+    sides.setAttribute('preserveAspectRatio', 'none');
+    path(sides, 'M0.9 2 Q1.6 37 1 61 Q0.5 87 1.2 118', '', 1.65, 1.8);
+    path(sides, 'M358.4 2 Q357.3 32 358.5 58 Q359 83 358.5 118', '', 1.65, 1.8);
+    for (var i = 1; i < headers.length; i++) {
+      var x = 360*i/headers.length;
+      path(sides, 'M' + x + ' 2 Q' + (x-1.5) + ' 28 ' + x + ' 59 Q' + (x+1.5) + ' 84 ' + x + ' 118', '', 1.5, 1.45);
+    }
+    function addRule(host) {
+      var tr = html('tr','ink-rule-row');
+      tr.setAttribute('aria-hidden', 'true');
+      var td = html('td');
+      td.colSpan = headers.length;
+      tableRule(td, true);
+      tr.appendChild(td);
+      host.appendChild(tr);
+    }
+    function addRow(host, cells, header) {
+      var tr = html('tr', header ? 'ink-col-labels' : 'ink-value-row');
+      headers.forEach(function (_, i) {
+        var td = html(header ? 'th' : 'td');
+        if (header) td.scope = 'col';
+        var content = html('span', 'ink-cell-copy', clean(cells[i]));
+        content.dir = 'auto';
+        td.appendChild(beat(content, 'write', .95));
+        tr.appendChild(td);
+      });
+      host.appendChild(tr);
+      addRule(host);
+    }
+    addRule(thead);
+    addRow(thead, headers, true);
+    rows.forEach(function (row) { addRow(tbody, row, false); });
+    inner.appendChild(tbl);
+    return wrap;
+  }
+  /* ---- Light math formatter: LaTeX-ish source -> readable board markup ---- */
+  var MATH_COMMANDS = {
+    times: '×', div: '÷', cdot: '·', pm: '±', mp: '∓', leq: '≤', le: '≤', geq: '≥', ge: '≥',
+    neq: '≠', ne: '≠', approx: '≈', equiv: '≡', infty: '∞', pi: 'π', alpha: 'α', beta: 'β',
+    gamma: 'γ', delta: 'δ', theta: 'θ', lambda: 'λ', mu: 'μ', sigma: 'σ', phi: 'φ', omega: 'ω',
+    degree: '°', angle: '∠', perp: '⊥', parallel: '∥', therefore: '∴', because: '∵',
+    left: '', right: '', quad: ' ', qquad: '  ', ',': ' ', ';': ' ',
+    to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐',
+    leftrightarrow: '↔', in: '∈', notin: '∉', subset: '⊂', cup: '∪', cap: '∩',
+    forall: '∀', exists: '∃', sum: 'Σ', prod: 'Π', int: '∫', partial: '∂',
+    nabla: '∇', propto: '∝', sim: '∼', cong: '≅', dots: '…', ldots: '…', cdots: '⋯',
+    Delta: 'Δ', Omega: 'Ω', Sigma: 'Σ', Theta: 'Θ', Pi: 'Π', Phi: 'Φ',
+    Lambda: 'Λ', Mu: 'Μ', epsilon: 'ε', zeta: 'ζ', eta: 'η', iota: 'ι', kappa: 'κ',
+    nu: 'ν', xi: 'ξ', rho: 'ρ', tau: 'τ', chi: 'χ', psi: 'ψ', upsilon: 'υ'
+  };
+  var MATH_FUNCTIONS = ['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos',
+    'arctan', 'log', 'ln', 'lim', 'max', 'min', 'gcd', 'lcm', 'exp', 'det'];
+  function readMathGroup(text, pos) {
+    var i = pos;
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (text[i] !== '{') return null;
+    var depth = 0, start = i + 1;
+    for (; i < text.length; i++) {
+      if (text[i] === '{') depth++;
+      else if (text[i] === '}') {
+        depth--;
+        if (!depth) return { text: text.slice(start, i), next: i + 1 };
+      }
+    }
+    return null;
+  }
+  function readMathToken(text, pos) {
+    var i = pos;
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (i >= text.length) return null;
+    var j = i;
+    if (/[0-9\u0660-\u0669]/.test(text[i])) {
+      while (j < text.length && /[0-9\u0660-\u0669.]/.test(text[j])) j++;
+    } else if (/[A-Za-z]/.test(text[i])) {
+      j = i + 1;
+    } else if (/[\u0620-\u064A]/.test(text[i])) {
+      while (j < text.length && !/[\s^_{}]/.test(text[j])) j++;
+    } else {
+      j = i + 1;
+    }
+    return { text: text.slice(i, j), next: j };
+  }
+  function mathFrac(num, den) {
+    var wrap = html('span', 'ink-math');
+    var top = html('span', 'ink-math-num');
+    appendMath(top, num);
+    var bottom = html('span', 'ink-math-den');
+    appendMath(bottom, den);
+    wrap.appendChild(top);
+    wrap.appendChild(bottom);
+    return wrap;
+  }
+  function mathSqrt(inner, index) {
+    var wrap = html('span', 'ink-math-sqrt');
+    if (index) wrap.appendChild(html('sup', 'ink-math-root-index', index));
+    /* Draw the radical sign as a shape: check stroke + the bar continues
+       over the radicand via its top border. */
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'ink-math-radical');
+    svg.setAttribute('viewBox', '0 0 10 22');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    var stroke = document.createElementNS(NS, 'path');
+    stroke.setAttribute('d', 'M.5 13.4 L2.6 11.7 L5 20.6 L9.4 1.1');
+    stroke.setAttribute('fill', 'none');
+    stroke.setAttribute('stroke', 'currentColor');
+    stroke.setAttribute('stroke-width', '1.7');
+    stroke.setAttribute('stroke-linecap', 'round');
+    stroke.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(stroke);
+    wrap.appendChild(svg);
+    var radicand = html('span', 'ink-math-radicand');
+    appendMath(radicand, inner);
+    wrap.appendChild(radicand);
+    return wrap;
+  }
+  /* English sentences and numbers read left-to-right; Arabic right-to-left. */
+  function lineDir(text) {
+    var t = String(text || '').replace(/[\s\d\u0660-\u0669\-–—+×÷=/().,،؛:!?\[\]{}"'|<>%$#@*&\\^_]+/g, '');
+    if (!t) return 'ltr';
+    return /[\u0620-\u064A\u066E-\u066F\u0671-\u06D3]/.test(t[0]) ? 'rtl' : 'ltr';
+  }
+  function appendDirectedText(host, text) {
+    String(text || '').split(/\n/).forEach(function (line, i) {
+      if (i) host.appendChild(document.createElement('br'));
+      var span = html('span', 'ink-dir-run');
+      span.dir = lineDir(line);
+      span.textContent = line;
+      host.appendChild(span);
+    });
+  }
+  function appendMath(host, text) {
+    var lines = String(text || '').replace(/\$/g, '').split(/\n+/);
+    lines.forEach(function (line, li) {
+      line = line.replace(/^\s*\\?[\(\[]/, '').replace(/\\?[\)\]]\s*$/, '');
+      var target = html('span', 'ink-math-line');
+      target.dir = lineDir(line);
+      host.appendChild(target);
+      var buf = '';
+      function flush() {
+        if (buf) { target.appendChild(document.createTextNode(buf)); buf = ''; }
+      }
+      var i = 0;
+      while (i < line.length) {
+        var ch = line[i];
+        if (ch === '\\') {
+          var m = /^\\([A-Za-z]+|[,;:!])/.exec(line.slice(i));
+          if (m) {
+            var cmd = m[1];
+            if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+              var a = readMathGroup(line, i + m[0].length);
+              var b = a && readMathGroup(line, a.next);
+              if (a && b) { flush(); target.appendChild(mathFrac(a.text, b.text)); i = b.next; continue; }
+            } else if (cmd === 'sqrt') {
+              var afterSqrt = i + m[0].length;
+              var rootIndex = '';
+              var bracket = /^\s*\[([^\]]*)\]/.exec(line.slice(afterSqrt));
+              if (bracket) { rootIndex = bracket[1]; afterSqrt += bracket[0].length; }
+              var g = readMathGroup(line, afterSqrt) || readMathToken(line, afterSqrt);
+              if (g) { flush(); target.appendChild(mathSqrt(g.text, rootIndex)); i = g.next; continue; }
+              i = afterSqrt;
+              continue;
+            } else if (cmd === 'overline' || cmd === 'bar' || cmd === 'vec' || cmd === 'hat' || cmd === 'underline') {
+              var decoGroup = readMathGroup(line, i + m[0].length) || readMathToken(line, i + m[0].length);
+              if (decoGroup) {
+                flush();
+                var deco = html('span', cmd === 'underline' ? 'ink-math-underline' : 'ink-math-overline');
+                deco.textContent = decoGroup.text;
+                target.appendChild(deco);
+                i = decoGroup.next;
+                continue;
+              }
+            } else if (MATH_FUNCTIONS.indexOf(cmd) >= 0) {
+              buf += cmd;
+              i += m[0].length;
+              continue;
+            } else if (cmd === 'text' || cmd === 'mathrm' || cmd === 'operatorname' || cmd === 'mbox') {
+              var txtGroup = readMathGroup(line, i + m[0].length);
+              if (txtGroup) { buf += txtGroup.text; i = txtGroup.next; continue; }
+            } else if (Object.prototype.hasOwnProperty.call(MATH_COMMANDS, cmd)) {
+              buf += MATH_COMMANDS[cmd];
+              i += m[0].length;
+              continue;
+            } else {
+              /* Unknown command: drop the name, keep the content (no braces). */
+              var unknownGroup = readMathGroup(line, i + m[0].length);
+              if (unknownGroup) { buf += unknownGroup.text; i = unknownGroup.next; continue; }
+              i += m[0].length;
+              continue;
+            }
+          }
+          i++;
+          continue;
+        }
+        if (ch === '^' || ch === '_') {
+          var grp = readMathGroup(line, i + 1) || readMathToken(line, i + 1);
+          if (grp) {
+            flush();
+            var el = document.createElement(ch === '^' ? 'sup' : 'sub');
+            appendMath(el, grp.text);
+            target.appendChild(el);
+            i = grp.next;
+            continue;
+          }
+        }
+        if (ch === '/') {
+          var left = /([0-9\u0660-\u0669]+|[A-Za-z])$/.exec(buf);
+          var right = /^([0-9\u0660-\u0669]+|[A-Za-z])(?![A-Za-z0-9])/.exec(line.slice(i + 1));
+          if (left && right) {
+            buf = buf.slice(0, buf.length - left[1].length);
+            flush();
+            target.appendChild(mathFrac(left[1], right[1]));
+            i += 1 + right[1].length;
+            continue;
+          }
+        }
+        buf += ch;
+        i++;
+      }
+      flush();
+    });
+  }
+  function makeFormula(blk, clean) {
+    var text = clean(blk.formula);
+    if (!text) return null;
+    var box = html('div', 'ink-equation' + (blk.isFinal ? ' ink-is-final' : ''));
+    var svg = canvas(360, 52, box);
+    svg.classList.add('ink-formula-mark');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    if (blk.isFinal) path(svg, 'M8 27 Q178 21 352 27', 'marker', 2.2, 38);
+    var p = beat(html('p', 'ink-equation-copy'), 'write', 3.2);
+    p.dir = /^[\s(]*[\u0620-\u064A\u066E-\u066F\u0671-\u06D3]/u.test(text) ? 'rtl' : 'ltr';
+    appendMath(p, text);
+    box.appendChild(p);
+    path(svg, 'M23 46 Q150 48 239 45 T332 44', 'green', 1.7, 1.8);
+    // Reveal the underline after the writing even though the marker and rule share a layer.
+    svg.lastChild.dataset.inkLast = 'yes';
+    return box;
+  }
+  /* Last pass: no raw LaTeX anywhere on the board - every leftover text node
+     with a command/power/subscript is re-rendered as math symbols. */
+  function formatMathEverywhere(root) {
+    if (!root.querySelectorAll || typeof document.createTreeWalker !== 'function') return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(function (node) {
+      var t = node.nodeValue || '';
+      if (!/[\\^_]/.test(t) || !node.parentNode) return;
+      if (node.parentNode.closest && node.parentNode.closest('svg')) return;
+      var span = document.createElement('span');
+      appendMath(span, t);
+      node.parentNode.replaceChild(span, node);
+    });
+  }
+  function render(host, data, clean, words, rtl, keepPrevious) {
+    var entries = [], nodes = [];
+    if (!keepPrevious) host.replaceChildren();
+    function add(block) {
+      if (!block || typeof block !== 'object') return;
+      var type = ['diagram','table','formula','question'].indexOf(block.type) >= 0 ? block.type : 'text', content;
+      if (type === 'question') {
+        content = html('section', 'ink-followup-note');
+        content.append(beat(html('h3', 'ink-heading', words.followUp), 'write', 1.15), beat(html('p', 'ink-copy', clean(block.text)), 'write', 1.9));
+      } else if (type === 'diagram') content = renderDiagram(block.diagram, clean, rtl, words);
+      else if (type === 'table') content = makeTable(block.table, clean);
+      else if (type === 'formula') content = makeFormula(block, clean);
+      var text = clean(block.text || block.speech);
+      if (!content && text) {
+        type = 'text';
+        content = beat(html('p', 'ink-copy'), 'write', Math.min(12, 2 + text.length / 38));
+        if (/[\\^_]|√/.test(text)) appendMath(content, text);
+        else appendDirectedText(content, text);
+      }
+      if (!content) return;
+      var item = html('div', 'ink-scene ink-scene-' + type);
+      var focus = html('div', 'ink-focus');
+      focus.appendChild(content);
+      if (entries.length && (type !== 'text' || entries[entries.length-1].type === 'diagram')) item.appendChild(connector());
+      item.appendChild(focus);
+      nodes.push(item);
+      var speech = type === 'question' ? '' : clean(block.speech || block.text || block.formula);
+      if (!speech && type === 'diagram') speech = clean(block.diagram.title);
+      if (!speech && type === 'table') speech = clean(block.table.title || block.table.caption);
+      var marks = Array.from(item.querySelectorAll('[data-ink]'));
+      marks = marks.filter(function(el) { return !el.dataset.inkLast; }).concat(marks.filter(function(el) { return !!el.dataset.inkLast; }));
+      var total = 0, parts = marks.map(function (el) {
+        var width = Number(el.dataset.inkWeight) || 1;
+        var part = { el: el, start: total, end: total + width, value: -1 };
+        total += width;
+        return part;
+      });
+      entries.push({ el: item, focus: focus, type: type, parts: parts, weight: total, speech: speech, progress: -1 });
+    }
+    if (keepPrevious) add({type:'question',text:data.text || ''});
+    var notes = entries.length;
+    if (Array.isArray(data.blocks)) data.blocks.forEach(add);
+    if (entries.length === notes && Array.isArray(data.steps)) data.steps.forEach(function (text) { add({ text: text }); });
+    if (nodes.length) host.append.apply(host, nodes);
+    formatMathEverywhere(host);
+    return entries;
+  }
+  function paint(entry, progress) {
+    var next = Math.min(1, Math.max(0, progress));
+    if (entry.progress === next) return;
+    entry.progress = next;
+    entry.parts.forEach(function (part) {
+      var t = Math.min(1, Math.max(0, (next*entry.weight-part.start)/(part.end-part.start)));
+      if (part.value === t) return;
+      part.value = t;
+      part.el.style.setProperty('--ink-p', t.toFixed(4));
+    });
+  }
+  window.LysnaInk = { render: render, paint: paint };
+})();

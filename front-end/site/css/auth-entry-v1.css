@@ -1,0 +1,42 @@
+
+    /* Mockup: marked controls made visibly button-like */
+    .auth-back {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 8px 14px; border-radius: 999px;
+      border: 1.5px solid rgba(34, 48, 78, .22);
+      background: rgba(255, 255, 255, .7);
+      -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+      font-size: .84rem; font-weight: 700; color: #22304e;
+      text-decoration: none; white-space: nowrap;
+    }
+    .auth-back:hover { background: rgba(255, 255, 255, .85); }
+    .auth-back svg { flex: none; color: var(--ink-faint); }
+    .auth-logo, .auth-back, .auth-lang-wrap { flex: none; }
+    .auth-top { flex-wrap: wrap; row-gap: 14px; }
+    .auth-switch {
+      margin-top: 22px; padding-top: 18px;
+      display: grid; gap: 12px; justify-items: center;
+      font-size: .92rem; color: var(--ink-faint);
+      border-top: 1px solid var(--line);
+    }
+    .auth-switch-btn { width: 100%; justify-content: center; }
+      /* Keep the two-row header and match the wordmark proportions in the reference. */
+    .auth-logo .nav-logo-img { width: 52px; height: 32px; }
+    .auth-title { font-weight: 750; }
+    .auth-sub { color: #394968; }
+    .auth-step-label, .auth-switch { color: #536582; }
+    .auth-input::placeholder { color: #626b79; opacity: 1; }
+    .auth-back, .auth-switch-btn, .auth-form > .btn { font-weight: 650; }
+    .auth-back { font-size: .88rem; }
+    .auth-switch-btn { font-size: 1rem; }
+  
+    @font-face { font-family: 'Lysna Arabic Preview'; src: url('../fonts/noto-sans-arabic-ui-regular.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+    @font-face { font-family: 'Lysna Arabic Preview'; src: url('../fonts/noto-sans-arabic-ui-bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+    html[lang="ar"] .auth-entry-create { font-family: 'Lysna Arabic Preview', system-ui, sans-serif; }
+    .auth-input[type=email] { font-family: system-ui, sans-serif; }
+    .auth-lang { font-family: inherit; }
+  
+[dir=ltr] .auth-back svg { transform: scaleX(-1); }
+.auth-entry-login .auth-progress[hidden] { display:none; }
+html[data-theme=night] .auth-back { background:#fff; color:#22304e; }
+html[data-theme=night] .auth-sub, html[data-theme=night] .auth-step-label, html[data-theme=night] .auth-switch { color:#c9cdd4; }

@@ -1,0 +1,82 @@
+# ai-teacher-backend — Axes 1–3 (D1 schema, SHA-256 auth, R2-grounded Gemini)
+name = "ai-teacher-backend"
+main = "src/index.ts"
+compatibility_date = "2026-12-04"
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ai-teacher-db"
+database_id = "a44f6dce-359d-4da1-9cbf-7db92c9e7a5b"
+
+[[services]]
+binding = "FRONTEND"
+service = "ai-teacher-frontend"
+environment = "production"
+
+[[r2_buckets]]
+binding = "LESSONS_BUCKET"
+bucket_name = "lessons"
+
+# Durable archive of every AI response (full prompt + completion JSON).
+[[r2_buckets]]
+binding = "AI_RESPONSES"
+bucket_name = "lessons-response"
+
+# Fast lookup cache for repeated AI prompts (reduces Gemini token spend).
+[[kv_namespaces]]
+binding = "AI_CACHE"
+id = "58fd9ddbb2b441d99b269a0d3f64d9df"
+
+# Curriculum RAG over the R2 `lessons` bucket (bge-m3, 1024 dims, cosine).
+[[vectorize]]
+binding = "VECTORIZE"
+index_name = "lessons"
+
+[ai]
+binding = "AI"
+
+# Daily data-retention sweep (archived AI responses, expired sessions).
+[triggers]
+crons = ["30 2 * * *"]
+
+[vars]
+ENVIRONMENT = "production"
+FRONTEND_WEBHOOK_URL = "https://ai-teacher-frontend.ahmedsafaa5599.workers.dev/webhook/backend"
+# Cloudflare account + AI Gateway (Google AI Studio / Gemini provider)
+CLOUDFLARE_ACCOUNT_ID = "f3017bb0e94c70ef25ac19cf81a4ae58"
+AI_GATEWAY_ID = "lysna"
+# Route Gemini through AI Gateway (not direct generativelanguage.googleapis.com)
+# New gateways require authentication=true (API rejects false). Send AI_GATEWAY_TOKEN via cf-aig-authorization.
+GEMINI_BASE_URL = "https://gateway.ai.cloudflare.com/v1/f3017bb0e94c70ef25ac19cf81a4ae58/lysna/google-ai-studio/v1beta"
+# Optional gateway request hints (also set on the gateway object itself)
+AI_GATEWAY_CACHE_TTL = "0"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest"
+GEMINI_FALLBACK_MODELS = "gemini-flash-latest"
+GEMINI_THINKING_LEVEL = "MINIMAL"
+GEMINI_REQUEST_TIMEOUT_MS = "180000"
+# Voice: Gemini Flash TTS (Kore female / Puck male by tutor avatar), Iraqi Arabic.
+# Optional fallback: set EDGE_TTS_URL (e.g. http://127.0.0.1:5055/tts with edge-tts)
+# to use ar-IQ-RanaNeural / ar-IQ-BasselNeural when Gemini is unavailable.
+GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+GEMINI_TTS_LANGUAGE = "ar-IQ"
+# Attach the official PDF to Gemini when the extracted text is weak
+# ('always' | 'weak' | 'off') and cap the inline size.
+PDF_INLINE_MODE = "weak"
+PDF_INLINE_MAX_BYTES = "2500000"
+# Privacy: archived AI responses are purged after this many days by the daily cron.
+RETENTION_AI_RESPONSE_DAYS = "90"
+# Privacy: chat sessions/messages older than this are purged by the daily cron.
+RETENTION_CHAT_DAYS = "365"
+# Ask every provider configured on the AI Gateway in parallel, keep the best.
+MULTIMODEL_MODE = "parallel"
+# Only OpenRouter is configured on the gateway; cheapest solid chat model.
+MULTIMODEL_PROVIDERS = "openrouter"
+OPENROUTER_MODEL = "qwen/qwen4-35b-a3b"
+# Cheapest OpenRouter audio-output model for the voice fallback.
+OPENROUTER_TTS_MODEL = "openai/gpt-audio-mini"
+
+# Secrets (set via `wrangler secret put`): GEMINI_API_KEY, SESSION_SECRET, WEBHOOK_SECRET, AI_GATEWAY_TOKEN

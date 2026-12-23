@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Lysna: Your AI Whiteboard Tutor</title>
+  <meta name="description" content="Lysna is an AI tutor for students that explains any problem on a virtual whiteboard, with voice, like a real teacher at the board." />
+  <link rel="icon" type="image/png" href="images/favicon.png" />
+  <link rel="apple-touch-icon" href="images/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;500;600;700&family=Harmattan:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script src="js/i18n-resolve.js"></script>
+  <script>try{LysnaI18nResolve.applyDocumentLang();}catch(e){}</script>
+  <script>try{if(localStorage.getItem("lysna-theme")==="night"){document.documentElement.setAttribute("data-theme","night");document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll('img[src*="lysna-wordmark"]').forEach(function(i){i.src="images/lysna-wordmark-light.png";});});}}catch(e){}</script>
+  <script>
+    (function () {
+      function applyTheme(t) {
+        var night = t === 'night';
+        if (night) document.documentElement.setAttribute('data-theme', 'night');
+        else document.documentElement.removeAttribute('data-theme');
+        document.querySelectorAll('img[src*="lysna-wordmark"]').forEach(function (i) {
+          i.src = night ? 'images/lysna-wordmark-light.png' : 'images/lysna-wordmark.png';
+        });
+        document.querySelectorAll('.theme-toggle').forEach(function (b) {
+          b.setAttribute('aria-pressed', night ? 'true' : 'false');
+        });
+      }
+      document.addEventListener('DOMContentLoaded', function () {
+        var cur = 'day';
+        try { cur = localStorage.getItem('lysna-theme') === 'night' ? 'night' : 'day'; } catch (e) {}
+        applyTheme(cur);
+        document.querySelectorAll('.theme-toggle').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var next = document.documentElement.getAttribute('data-theme') === 'night' ? 'day' : 'night';
+            try { localStorage.setItem('lysna-theme', next); } catch (e) {}
+            applyTheme(next);
+          });
+        });
+      });
+    })();
+  </script>
+</head>
+<body>
+
+  <!-- ============================================================
+       LYSNA landing page
+       Plain HTML/CSS/JS, no build step.
+       Sections: nav, hero, how it works, features, stack
+       sample, pricing placeholder, FAQ, footer.
+       Text elements that should be translatable carry a
+       data-i18n key (see js/i18n.js).
+       ============================================================ -->
+
+  <!-- ===================== NAV ===================== -->
+  <header class="site-header" id="siteHeader">
+    <nav class="nav container" aria-label="Main">
+      <a class="nav-logo" href="#hero" aria-label="Lysna home">
+        <img class="nav-logo-img" src="images/lysna-wordmark.png" alt="Lysna" width="95" height="34" />
+      </a>
+
+      <ul class="nav-links" id="navLinks">
+        <li><a href="#how" data-i18n="nav.how">How it works</a></li>
+        <li><a href="#features" data-i18n="nav.features">Features</a></li>
+        <li><a href="#pricing" data-i18n="nav.pricing">Pricing</a></li>
+        <li><a href="#faq" data-i18n="nav.faq">FAQ</a></li>
+        <li class="nav-links-lang">
+          <div class="lang-select">
+            <button class="lang-select-btn nav-lang-toggle" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Choose language">
+              <svg class="lang-globe" viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 12h17M12 3.5c-4.9 4.8-4.9 12.2 0 17 4.9-4.8 4.9-12.2 0-17Z" stroke="currentColor" stroke-width="1.5"/></svg>
+                        <span class="lang-current">عربي</span>
+                        <svg class="lang-caret" viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="lang-menu" role="listbox" hidden>
+                      <a class="lang-option" role="option" href="?lang=en" data-lang="en">English</a>
+                      <a class="lang-option" role="option" href="?lang=ar" data-lang="ar">العربية</a>
+                      <a class="lang-option" role="option" href="?lang=de" data-lang="de">Deutsch</a>
+                    </div>
+          </div>
+        </li>
+        <li class="nav-links-cta"><a class="btn btn-primary btn-sm" href="signin.html" data-i18n="nav.cta">Get Started</a></li>
+      </ul>
+
+      <!-- Language selector dropdown (current language + active option are
+           set by js/i18n.js). One sits in the header row, one inside the
+           mobile menu. Options are plain ?lang= links, so it works with
+           JavaScript disabled too. -->
+      <!-- Day/night toggle: shares localStorage lysna-theme with the chat
+           settings toggle; default for new visitors is day. -->
+      <button class="theme-toggle" type="button" aria-label="Switch between day and night mode" aria-pressed="false">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M20.6 14.4A8.4 8.4 0 0 1 9.6 3.4 8.4 8.4 0 1 0 20.6 14.4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.1 5.1l1.7 1.7M17.2 17.2l1.7 1.7M18.9 5.1l-1.7 1.7M6.8 17.2l-1.7 1.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </button>
+
+      <div class="lang-select nav-lang">
+        <button class="lang-select-btn nav-lang-toggle" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Choose language">
+          <svg class="lang-globe" viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 12h17M12 3.5c-4.9 4.8-4.9 12.2 0 17 4.9-4.8 4.9-12.2 0-17Z" stroke="currentColor" stroke-width="1.5"/></svg>
+                    <span class="lang-current">عربي</span>
+                    <svg class="lang-caret" viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="lang-menu" role="listbox" hidden>
+                  <a class="lang-option" role="option" href="?lang=en" data-lang="en">English</a>
+                  <a class="lang-option" role="option" href="?lang=ar" data-lang="ar">العربية</a>
+                  <a class="lang-option" role="option" href="?lang=de" data-lang="de">Deutsch</a>
+                </div>
+      </div>
+
+      <a class="btn btn-outline btn-sm nav-cta" href="signin.html" data-i18n="nav.cta">Get Started</a>
+
+      <button class="nav-toggle" id="navToggle" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span><span></span>
+      </button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ===================== HERO ===================== -->
+    <section class="hero" id="hero">
+      <!-- The photo NEVER changes while the page is open. hero-0 shows on the
+           first-ever visit; later visits pick a different photo from the set
+           (see js/main.js). hero-0 uses a wide crop on desktop so the whole
+           subject and the flying books stay in frame. Photos live in /images. -->
+      <div class="hero-media" id="heroMedia" aria-hidden="true">
+        <picture class="hero-photo hero-photo-0 is-active">
+          <source media="(min-width: 760px)" srcset="images/hero-0-wide.webp" />
+          <img src="images/hero-0-mobile.webp" alt="" />
+        </picture>
+        <img class="hero-photo" src="images/hero-1.webp" alt="" />
+        <img class="hero-photo" src="images/hero-2.webp" alt="" />
+        <img class="hero-photo" src="images/hero-3.webp" alt="" />
+        <img class="hero-photo" src="images/hero-4.webp" alt="" />
+        <img class="hero-photo" src="images/hero-6.webp" alt="" />
+      </div>
+      <div class="hero-overlay" aria-hidden="true"></div>
+
+      <div class="hero-inner container">
+       <!-- Frosted light panel: keeps the photo alive but guarantees the
+           headline, sub, caption and popups stay readable over busy photos
+           in both languages (phone-tested). -->
+       <div class="hero-copy">
+        <h1 class="hero-title">
+          <span data-i18n="hero.title1">Meet your</span>
+          <span class="accent-1" data-i18n="hero.title2">AI tutor</span><br />
+          <span data-i18n="hero.title3">that teaches you on a</span>
+          <span class="accent-2" data-i18n="hero.title4">whiteboard</span>
+        </h1>
+        <p class="hero-sub" data-i18n="hero.sub">Lysna walks you through any problem step by step, drawing, writing and talking it through, just like a real teacher at the board.</p>
+        <div class="hero-cta-row">
+          <a class="btn btn-primary btn-lg" href="signin.html">
+            <span data-i18n="hero.cta">Start for free</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M5 12h14m0 0-6-6m6 6-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+        </div>
+        <p class="hero-note" data-i18n="hero.note">Free to start · No credit card required</p>
+
+        <!-- Subject icon row (honest stand-in for a social-proof row) -->
+        <ul class="hero-subjects" aria-label="Subjects">
+          <li><svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M18 4H6l6 8-6 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="hero.subject1">Math</span></li>
+          <li><svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="4.2" stroke="currentColor" stroke-width="1.6"/><ellipse cx="12" cy="12" rx="10" ry="4.2" stroke="currentColor" stroke-width="1.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" stroke="currentColor" stroke-width="1.6" transform="rotate(120 12 12)"/></svg><span data-i18n="hero.subject2">Physics</span></li>
+          <li><svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M9 3h6M10 3v6.3L4.7 18a2.4 2.4 0 0 0 2.1 3.5h10.4a2.4 2.4 0 0 0 2.1-3.5L14 9.3V3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="hero.subject3">Chemistry</span></li>
+          <li><svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M12 21c-5-2.5-7-6-7-10a7 7 0 0 1 14 0c0 4-2 7.5-7 10Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 21V11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span data-i18n="hero.subject4">Biology</span></li>
+          <li><svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="hero.subject5">&amp; more</span></li>
+        </ul>
+       </div>
+      </div>
+
+      <!-- One comment popup over the photo, bottom-left corner. It rotates
+           through the sample student comments in js/main.js (texts live in
+           js/i18n.js so Arabic can be added later). -->
+      <div class="float-cards" aria-hidden="true">
+        <div class="float-card float-card-comment float-card-single" data-kind="comment" data-rotate="0">
+          <div class="float-card-inner">
+            <img class="float-avatar" src="images/avatar-maya.webp" alt="" width="38" height="38" />
+            <span class="float-text"><strong><span class="float-name"></span> <span class="float-time"></span></strong><small></small></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom-left blue pill, like the reference layout -->
+      <a class="hero-pill" href="signin.html">
+        <span class="hero-pill-gift" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none"><rect x="3.5" y="8" width="17" height="4" rx="1.4" stroke="currentColor" stroke-width="1.8"/><path d="M5 12v7a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-7M12 8v12.5M12 8s-3.6.4-4.9-1.2A2.1 2.1 0 0 1 8.5 3.6C10.4 2.7 12 5.4 12 8Zm0 0s3.6.4 4.9-1.2a2.1 2.1 0 0 0-1.4-3.2C13.6 2.7 12 5.4 12 8Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span data-i18n="hero.pill">Early access, free to start</span>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+    </section>
+
+    <!-- ===================== UNIVERSITY STRIP ===================== -->
+    <!-- Static row of original crest-style seal emblems (own SVG artwork,
+         no official logos, no trademarks). Greyscale by default; on hover
+         or tap the seal takes the university's brand color (--brand) and
+         its name fades in below. Names translate via uni.s1..s12.
+         Listing names implies no partnership. -->
+    <section class="marquee-section" aria-label="Universities">
+      <p class="marquee-label" data-i18n="marquee.label">Built for students at</p>
+      <div class="mq-viewport">
+        <div class="mq-track">
+          <div class="mq-set">
+            <span class="mq-item" style="--brand:#A31F34"><span class="mq-crest mq-logo" style="--w:141px;-webkit-mask-image:url('images/uni-mit.png');mask-image:url('images/uni-mit.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s1">uni 1</span></span>
+            <span class="mq-item" style="--brand:#18453B"><span class="mq-crest mq-logo" style="--w:63px;-webkit-mask-image:url('images/uni-michigan-state.png');mask-image:url('images/uni-michigan-state.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s2">uni 2</span></span>
+            <span class="mq-item" style="--brand:#E77500"><span class="mq-crest mq-logo" style="--w:60px;-webkit-mask-image:url('images/uni-princeton.png');mask-image:url('images/uni-princeton.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s3">uni 3</span></span>
+            <span class="mq-item" style="--brand:#8C1515"><span class="mq-crest mq-logo" style="--w:75px;-webkit-mask-image:url('images/uni-stanford.png');mask-image:url('images/uni-stanford.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s4">uni 4</span></span>
+            <span class="mq-item" style="--brand:#2774AE"><span class="mq-crest mq-logo" style="--w:74px;-webkit-mask-image:url('images/uni-ucla.png');mask-image:url('images/uni-ucla.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s5">uni 5</span></span>
+            <span class="mq-item" style="--brand:#800000"><span class="mq-crest mq-logo" style="--w:59px;-webkit-mask-image:url('images/uni-chicago.png');mask-image:url('images/uni-chicago.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s6">uni 6</span></span>
+            <span class="mq-item" style="--brand:#00274C"><span class="mq-crest mq-logo" style="--w:101px;-webkit-mask-image:url('images/uni-michigan.png');mask-image:url('images/uni-michigan.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s7">uni 7</span></span>
+            <span class="mq-item" style="--brand:#011F5B"><span class="mq-crest mq-logo" style="--w:68px;-webkit-mask-image:url('images/uni-penn.png');mask-image:url('images/uni-penn.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s8">uni 8</span></span>
+            <span class="mq-item" style="--brand:#002147"><span class="mq-crest mq-logo" style="--w:63px;-webkit-mask-image:url('images/uni-oxford.png');mask-image:url('images/uni-oxford.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s9">uni 9</span></span>
+            <span class="mq-item" style="--brand:#A51C30"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><rect x="24.0" y="18.5" width="15" height="10" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M31.5,18.5 v10" stroke="currentColor" stroke-width="0.7"/><path d="M26.0,21.9 h4.1 M26.0,24.9 h4.1 M32.9,21.9 h4.1 M32.9,24.9 h4.1" stroke="currentColor" stroke-width="0.55"/><rect x="41.0" y="18.5" width="15" height="10" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M48.5,18.5 v10" stroke="currentColor" stroke-width="0.7"/><path d="M43.0,21.9 h4.1 M43.0,24.9 h4.1 M49.9,21.9 h4.1 M49.9,24.9 h4.1" stroke="currentColor" stroke-width="0.55"/><rect x="32.5" y="31.5" width="15" height="10" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,31.5 v10" stroke="currentColor" stroke-width="0.7"/><path d="M34.5,34.9 h4.1 M34.5,37.9 h4.1 M41.4,34.9 h4.1 M41.4,37.9 h4.1" stroke="currentColor" stroke-width="0.55"/><path d="M26,49 l4,3.5 -4,3.5 H54 l-4,-3.5 4,-3.5 Z" stroke="currentColor" stroke-width="0.9"/><text x="40" y="54.2" text-anchor="middle" font-family="Georgia,serif" font-size="3.4" font-weight="700" letter-spacing="0.9" fill="currentColor" direction="ltr">HARVARD</text></svg></span><span class="mq-name" data-i18n="uni.s10">uni 10</span></span>
+            <span class="mq-item" style="--brand:#00356B"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><rect x="30.5" y="21.0" width="19" height="12" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,21.0 v12" stroke="currentColor" stroke-width="0.7"/><path d="M32.5,25.4 h6.1 M32.5,28.4 h6.1 M41.4,25.4 h6.1 M41.4,28.4 h6.1" stroke="currentColor" stroke-width="0.55"/><path d="M28,45 q12,7 24,0 l0,7 q-12,7 -24,0 Z" stroke="currentColor" stroke-width="0.9"/><text x="40" y="51.6" text-anchor="middle" font-family="Georgia,serif" font-size="3.6" font-weight="700" letter-spacing="1.1" fill="currentColor" direction="ltr">YALE</text></svg></span><span class="mq-name" data-i18n="uni.s11">uni 11</span></span>
+            <span class="mq-item" style="--brand:#6A9B8A"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><path d="M40,14 V52 M24,30 H56" stroke="currentColor" stroke-width="0.9"/><path d="M30.5,18.8 L31.116,20.384 L32.7,21 L31.116,21.616 L30.5,23.2 L29.884,21.616 L28.3,21 L29.884,20.384 Z" fill="currentColor"/><path d="M49.5,18.8 L50.116,20.384 L51.7,21 L50.116,21.616 L49.5,23.2 L48.884,21.616 L47.3,21 L48.884,20.384 Z" fill="currentColor"/><path d="M30.5,40.8 L31.116,42.384 L32.7,43 L31.116,43.616 L30.5,45.2 L29.884,43.616 L28.3,43 L29.884,42.384 Z" fill="currentColor"/><path d="M49.5,40.8 L50.116,42.384 L51.7,43 L50.116,43.616 L49.5,45.2 L48.884,43.616 L47.3,43 L48.884,42.384 Z" fill="currentColor"/><rect x="33.5" y="25.7" width="13" height="8.6" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,25.7 v8.6" stroke="currentColor" stroke-width="0.7"/><path d="M35.5,28.4 h3.1 M35.5,31.4 h3.1 M41.4,28.4 h3.1 M41.4,31.4 h3.1" stroke="currentColor" stroke-width="0.55"/></svg></span><span class="mq-name" data-i18n="uni.s12">uni 12</span></span>
+            <span class="mq-item" style="--brand:#FF6C0C"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><defs><path id="sl13" d="M40,8.5 a31.5,31.5 0 1,1 -0.02,0" fill="none"/></defs><text font-family="Georgia,'Times New Roman',serif" font-size="5.2" font-weight="600" letter-spacing="1.38" fill="currentColor" direction="ltr"><textPath href="#sl13" startOffset="0">CALIFORNIA INSTITUTE OF TECHNOLOGY • 1891 • </textPath></text><circle cx="40" cy="40" r="38.6" stroke="currentColor" stroke-width="1.5"/><circle cx="40" cy="40" r="36.9" stroke="currentColor" stroke-width="0.5"/><circle cx="40" cy="40" r="24" stroke="currentColor" stroke-width="1"/><circle cx="40" cy="40" r="22.2" stroke="currentColor" stroke-width="3" stroke-dasharray="0.1 3.39" stroke-linecap="round"/><path d="M40,25 c3.2,3.7 5,6 5,9.2 a5,5 0 0 1 -10,0 c0,-3.2 1.8,-5.5 5,-9.2 Z" stroke="currentColor" stroke-width="1"/><path d="M40,29.6 c1.5,1.8 2.4,3.1 2.4,4.8 a2.4,2.4 0 0 1 -4.8,0 c0,-1.7 0.9,-3 2.4,-4.8 Z" fill="currentColor"/><path d="M37.8,41 h4.4 l-1,9.4 h-2.4 Z" stroke="currentColor" stroke-width="0.9"/><path d="M37.5,44.4 h5 M36.2,52.4 h7.6" stroke="currentColor" stroke-width="0.8"/><path d="M31,55.5 h18" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg></span><span class="mq-name" data-i18n="uni.s13">uni 13</span></span>
+            <span class="mq-item" style="--brand:#1F407A"><span class="mq-crest" style="--w:89px" aria-hidden="true"><svg viewBox="0 0 96 80" fill="none" aria-hidden="true"><g transform="skewX(-6) translate(6,0)"><path d="M14,23 h6 v34 h-6 Z M21.5,23 H40 v6 H21.5 Z M21.5,37 H36 v6 H21.5 Z M21.5,51 H40 v6 H21.5 Z M46,23 h24 v6 H46 Z M56,30.5 h6 V57 h-6 Z M76,23 h6 v34 h-6 Z M90,23 h6 v34 h-6 Z M83.5,37 h5 v6 h-5 Z" fill="currentColor"/></g><path d="M14,63 h74" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span><span class="mq-name" data-i18n="uni.s14">uni 14</span></span>
+            <span class="mq-item" style="--brand:#003E74"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><defs><path id="sl16" d="M40,8.5 a31.5,31.5 0 1,1 -0.02,0" fill="none"/></defs><text font-family="Georgia,'Times New Roman',serif" font-size="5.2" font-weight="600" letter-spacing="2.23" fill="currentColor" direction="ltr"><textPath href="#sl16" startOffset="0">IMPERIAL COLLEGE LONDON • EST 1907 • </textPath></text><circle cx="40" cy="40" r="38.6" stroke="currentColor" stroke-width="1.5"/><circle cx="40" cy="40" r="36.9" stroke="currentColor" stroke-width="0.5"/><circle cx="40" cy="40" r="24" stroke="currentColor" stroke-width="1"/><circle cx="40" cy="40" r="22.2" stroke="currentColor" stroke-width="3" stroke-dasharray="0.1 3.39" stroke-linecap="round"/><path d="M58.5,40.0 L61.2,40.0" stroke="currentColor" stroke-width="1.1"/><path d="M56.0,49.2 L58.4,50.6" stroke="currentColor" stroke-width="1.1"/><path d="M49.2,56.0 L50.6,58.4" stroke="currentColor" stroke-width="1.1"/><path d="M40.0,58.5 L40.0,61.2" stroke="currentColor" stroke-width="1.1"/><path d="M30.8,56.0 L29.4,58.4" stroke="currentColor" stroke-width="1.1"/><path d="M24.0,49.2 L21.6,50.6" stroke="currentColor" stroke-width="1.1"/><path d="M21.5,40.0 L18.8,40.0" stroke="currentColor" stroke-width="1.1"/><path d="M24.0,30.8 L21.6,29.4" stroke="currentColor" stroke-width="1.1"/><path d="M30.7,24.0 L29.4,21.6" stroke="currentColor" stroke-width="1.1"/><path d="M40.0,21.5 L40.0,18.8" stroke="currentColor" stroke-width="1.1"/><path d="M49.2,24.0 L50.6,21.6" stroke="currentColor" stroke-width="1.1"/><path d="M56.0,30.7 L58.4,29.4" stroke="currentColor" stroke-width="1.1"/><ellipse cx="40" cy="40" rx="13" ry="5.2" stroke="currentColor" stroke-width="0.8"/><ellipse cx="40" cy="40" rx="13" ry="5.2" transform="rotate(60 40 40)" stroke="currentColor" stroke-width="0.8"/><ellipse cx="40" cy="40" rx="13" ry="5.2" transform="rotate(120 40 40)" stroke="currentColor" stroke-width="0.8"/><circle cx="40" cy="40" r="2.1" fill="currentColor"/><circle cx="51.8" cy="42.2" r="1.05" fill="currentColor"/><circle cx="34" cy="33.5" r="1.05" fill="currentColor"/><circle cx="36" cy="49.5" r="1.05" fill="currentColor"/></svg></span><span class="mq-name" data-i18n="uni.s15">uni 15</span></span>
+            <span class="mq-item" style="--brand:#002D63"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,16 v-4 M37,13.5 h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M24,50 C24,34 30,22 40,22 C50,22 56,34 56,50" stroke="currentColor" stroke-width="1.5"/><path d="M40,22 V50" stroke="currentColor" stroke-width="1.1"/><path d="M24,50 C30,44 35,42 40,42 C45,42 50,44 56,50" stroke="currentColor" stroke-width="1"/><circle cx="24" cy="52.5" r="2.6" stroke="currentColor" stroke-width="1.2"/><circle cx="40" cy="52.5" r="2.6" stroke="currentColor" stroke-width="1.2"/><circle cx="56" cy="52.5" r="2.6" stroke="currentColor" stroke-width="1.2"/><path d="M20,60 h40 M24,64 h32" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><span class="mq-name" data-i18n="uni.s16">uni 16</span></span>
+            <span class="mq-item" style="--brand:#B31B1B"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><defs><path id="sl17" d="M40,8.5 a31.5,31.5 0 1,1 -0.02,0" fill="none"/></defs><text font-family="Georgia,'Times New Roman',serif" font-size="5.2" font-weight="600" letter-spacing="2.38" fill="currentColor" direction="ltr"><textPath href="#sl17" startOffset="0">CORNELL UNIVERSITY • FOUNDED 1865 • </textPath></text><circle cx="40" cy="40" r="38.6" stroke="currentColor" stroke-width="1.5"/><circle cx="40" cy="40" r="36.9" stroke="currentColor" stroke-width="0.5"/><circle cx="40" cy="40" r="24" stroke="currentColor" stroke-width="1"/><circle cx="40" cy="40" r="22.2" stroke="currentColor" stroke-width="3" stroke-dasharray="0.1 3.39" stroke-linecap="round"/><rect x="29.0" y="37.5" width="22" height="13" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,37.5 v13" stroke="currentColor" stroke-width="0.7"/><path d="M31.0,42.4 h7.6 M31.0,45.4 h7.6 M41.4,42.4 h7.6 M41.4,45.4 h7.6" stroke="currentColor" stroke-width="0.55"/><path d="M31.5,32.9 L26.4,31.0" stroke="currentColor" stroke-width="0.8"/><path d="M33.1,30.2 L28.9,26.7" stroke="currentColor" stroke-width="0.8"/><path d="M35.5,28.2 L32.7,23.4" stroke="currentColor" stroke-width="0.8"/><path d="M38.4,27.1 L37.5,21.7" stroke="currentColor" stroke-width="0.8"/><path d="M41.6,27.1 L42.5,21.7" stroke="currentColor" stroke-width="0.8"/><path d="M44.5,28.2 L47.2,23.4" stroke="currentColor" stroke-width="0.8"/><path d="M46.9,30.2 L51.1,26.7" stroke="currentColor" stroke-width="0.8"/><path d="M48.5,32.9 L53.6,31.0" stroke="currentColor" stroke-width="0.8"/><circle cx="40" cy="36" r="5" stroke="currentColor" stroke-width="1"/></svg></span><span class="mq-name" data-i18n="uni.s17">uni 17</span></span>
+            <span class="mq-item" style="--brand:#002A5C"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><path d="M40,17 l2.2,4.4 3.2,-1.8 -1,4.6 4.2,1.2 -3,3.4 3.6,2 -4.4,2.4 1.4,4.4 -4,-0.8 -2.2,5.4 -2.2,-5.4 -4,0.8 1.4,-4.4 -4.4,-2.4 3.6,-2 -3,-3.4 4.2,-1.2 -1,-4.6 3.2,1.8 Z" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M40,42 v6" stroke="currentColor" stroke-width="1.2"/><path d="M27,52 l4,3.5 -4,3.5 H53 l-4,-3.5 4,-3.5 Z" stroke="currentColor" stroke-width="0.9"/><text x="40" y="57.2" text-anchor="middle" font-family="Georgia,serif" font-size="3.1" font-weight="700" letter-spacing="0.7" fill="currentColor" direction="ltr">TORONTO</text></svg></span><span class="mq-name" data-i18n="uni.s18">uni 18</span></span>
+            <span class="mq-item" style="--brand:#003D7C"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><circle cx="33" cy="22" r="4" stroke="currentColor" stroke-width="0.9"/><circle cx="47" cy="22" r="4" stroke="currentColor" stroke-width="0.9"/><circle cx="40" cy="28.5" r="4" stroke="currentColor" stroke-width="0.9"/><rect x="30.0" y="36.0" width="20" height="12" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,36.0 v12" stroke="currentColor" stroke-width="0.7"/><path d="M32.0,40.4 h6.6 M32.0,43.4 h6.6 M41.4,40.4 h6.6 M41.4,43.4 h6.6" stroke="currentColor" stroke-width="0.55"/><text x="40" y="57.5" text-anchor="middle" font-family="Georgia,serif" font-size="3.4" font-weight="700" letter-spacing="1.2" fill="currentColor" direction="ltr">NUS</text></svg></span><span class="mq-name" data-i18n="uni.s19">uni 19</span></span>
+          </div>
+          <div class="mq-set" aria-hidden="true">
+            <span class="mq-item" style="--brand:#A31F34"><span class="mq-crest mq-logo" style="--w:141px;-webkit-mask-image:url('images/uni-mit.png');mask-image:url('images/uni-mit.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s1">uni 1</span></span>
+            <span class="mq-item" style="--brand:#18453B"><span class="mq-crest mq-logo" style="--w:63px;-webkit-mask-image:url('images/uni-michigan-state.png');mask-image:url('images/uni-michigan-state.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s2">uni 2</span></span>
+            <span class="mq-item" style="--brand:#E77500"><span class="mq-crest mq-logo" style="--w:60px;-webkit-mask-image:url('images/uni-princeton.png');mask-image:url('images/uni-princeton.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s3">uni 3</span></span>
+            <span class="mq-item" style="--brand:#8C1515"><span class="mq-crest mq-logo" style="--w:75px;-webkit-mask-image:url('images/uni-stanford.png');mask-image:url('images/uni-stanford.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s4">uni 4</span></span>
+            <span class="mq-item" style="--brand:#2774AE"><span class="mq-crest mq-logo" style="--w:74px;-webkit-mask-image:url('images/uni-ucla.png');mask-image:url('images/uni-ucla.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s5">uni 5</span></span>
+            <span class="mq-item" style="--brand:#800000"><span class="mq-crest mq-logo" style="--w:59px;-webkit-mask-image:url('images/uni-chicago.png');mask-image:url('images/uni-chicago.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s6">uni 6</span></span>
+            <span class="mq-item" style="--brand:#00274C"><span class="mq-crest mq-logo" style="--w:101px;-webkit-mask-image:url('images/uni-michigan.png');mask-image:url('images/uni-michigan.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s7">uni 7</span></span>
+            <span class="mq-item" style="--brand:#011F5B"><span class="mq-crest mq-logo" style="--w:68px;-webkit-mask-image:url('images/uni-penn.png');mask-image:url('images/uni-penn.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s8">uni 8</span></span>
+            <span class="mq-item" style="--brand:#002147"><span class="mq-crest mq-logo" style="--w:63px;-webkit-mask-image:url('images/uni-oxford.png');mask-image:url('images/uni-oxford.png')" aria-hidden="true"></span><span class="mq-name" data-i18n="uni.s9">uni 9</span></span>
+            <span class="mq-item" style="--brand:#A51C30"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><rect x="24.0" y="18.5" width="15" height="10" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M31.5,18.5 v10" stroke="currentColor" stroke-width="0.7"/><path d="M26.0,21.9 h4.1 M26.0,24.9 h4.1 M32.9,21.9 h4.1 M32.9,24.9 h4.1" stroke="currentColor" stroke-width="0.55"/><rect x="41.0" y="18.5" width="15" height="10" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M48.5,18.5 v10" stroke="currentColor" stroke-width="0.7"/><path d="M43.0,21.9 h4.1 M43.0,24.9 h4.1 M49.9,21.9 h4.1 M49.9,24.9 h4.1" stroke="currentColor" stroke-width="0.55"/><rect x="32.5" y="31.5" width="15" height="10" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,31.5 v10" stroke="currentColor" stroke-width="0.7"/><path d="M34.5,34.9 h4.1 M34.5,37.9 h4.1 M41.4,34.9 h4.1 M41.4,37.9 h4.1" stroke="currentColor" stroke-width="0.55"/><path d="M26,49 l4,3.5 -4,3.5 H54 l-4,-3.5 4,-3.5 Z" stroke="currentColor" stroke-width="0.9"/><text x="40" y="54.2" text-anchor="middle" font-family="Georgia,serif" font-size="3.4" font-weight="700" letter-spacing="0.9" fill="currentColor" direction="ltr">HARVARD</text></svg></span><span class="mq-name" data-i18n="uni.s10">uni 10</span></span>
+            <span class="mq-item" style="--brand:#00356B"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><rect x="30.5" y="21.0" width="19" height="12" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,21.0 v12" stroke="currentColor" stroke-width="0.7"/><path d="M32.5,25.4 h6.1 M32.5,28.4 h6.1 M41.4,25.4 h6.1 M41.4,28.4 h6.1" stroke="currentColor" stroke-width="0.55"/><path d="M28,45 q12,7 24,0 l0,7 q-12,7 -24,0 Z" stroke="currentColor" stroke-width="0.9"/><text x="40" y="51.6" text-anchor="middle" font-family="Georgia,serif" font-size="3.6" font-weight="700" letter-spacing="1.1" fill="currentColor" direction="ltr">YALE</text></svg></span><span class="mq-name" data-i18n="uni.s11">uni 11</span></span>
+            <span class="mq-item" style="--brand:#6A9B8A"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><path d="M40,14 V52 M24,30 H56" stroke="currentColor" stroke-width="0.9"/><path d="M30.5,18.8 L31.116,20.384 L32.7,21 L31.116,21.616 L30.5,23.2 L29.884,21.616 L28.3,21 L29.884,20.384 Z" fill="currentColor"/><path d="M49.5,18.8 L50.116,20.384 L51.7,21 L50.116,21.616 L49.5,23.2 L48.884,21.616 L47.3,21 L48.884,20.384 Z" fill="currentColor"/><path d="M30.5,40.8 L31.116,42.384 L32.7,43 L31.116,43.616 L30.5,45.2 L29.884,43.616 L28.3,43 L29.884,42.384 Z" fill="currentColor"/><path d="M49.5,40.8 L50.116,42.384 L51.7,43 L50.116,43.616 L49.5,45.2 L48.884,43.616 L47.3,43 L48.884,42.384 Z" fill="currentColor"/><rect x="33.5" y="25.7" width="13" height="8.6" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,25.7 v8.6" stroke="currentColor" stroke-width="0.7"/><path d="M35.5,28.4 h3.1 M35.5,31.4 h3.1 M41.4,28.4 h3.1 M41.4,31.4 h3.1" stroke="currentColor" stroke-width="0.55"/></svg></span><span class="mq-name" data-i18n="uni.s12">uni 12</span></span>
+            <span class="mq-item" style="--brand:#FF6C0C"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><defs><path id="sl13" d="M40,8.5 a31.5,31.5 0 1,1 -0.02,0" fill="none"/></defs><text font-family="Georgia,'Times New Roman',serif" font-size="5.2" font-weight="600" letter-spacing="1.38" fill="currentColor" direction="ltr"><textPath href="#sl13" startOffset="0">CALIFORNIA INSTITUTE OF TECHNOLOGY • 1891 • </textPath></text><circle cx="40" cy="40" r="38.6" stroke="currentColor" stroke-width="1.5"/><circle cx="40" cy="40" r="36.9" stroke="currentColor" stroke-width="0.5"/><circle cx="40" cy="40" r="24" stroke="currentColor" stroke-width="1"/><circle cx="40" cy="40" r="22.2" stroke="currentColor" stroke-width="3" stroke-dasharray="0.1 3.39" stroke-linecap="round"/><path d="M40,25 c3.2,3.7 5,6 5,9.2 a5,5 0 0 1 -10,0 c0,-3.2 1.8,-5.5 5,-9.2 Z" stroke="currentColor" stroke-width="1"/><path d="M40,29.6 c1.5,1.8 2.4,3.1 2.4,4.8 a2.4,2.4 0 0 1 -4.8,0 c0,-1.7 0.9,-3 2.4,-4.8 Z" fill="currentColor"/><path d="M37.8,41 h4.4 l-1,9.4 h-2.4 Z" stroke="currentColor" stroke-width="0.9"/><path d="M37.5,44.4 h5 M36.2,52.4 h7.6" stroke="currentColor" stroke-width="0.8"/><path d="M31,55.5 h18" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg></span><span class="mq-name" data-i18n="uni.s13">uni 13</span></span>
+            <span class="mq-item" style="--brand:#1F407A"><span class="mq-crest" style="--w:89px" aria-hidden="true"><svg viewBox="0 0 96 80" fill="none" aria-hidden="true"><g transform="skewX(-6) translate(6,0)"><path d="M14,23 h6 v34 h-6 Z M21.5,23 H40 v6 H21.5 Z M21.5,37 H36 v6 H21.5 Z M21.5,51 H40 v6 H21.5 Z M46,23 h24 v6 H46 Z M56,30.5 h6 V57 h-6 Z M76,23 h6 v34 h-6 Z M90,23 h6 v34 h-6 Z M83.5,37 h5 v6 h-5 Z" fill="currentColor"/></g><path d="M14,63 h74" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span><span class="mq-name" data-i18n="uni.s14">uni 14</span></span>
+            <span class="mq-item" style="--brand:#003E74"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><defs><path id="sl16" d="M40,8.5 a31.5,31.5 0 1,1 -0.02,0" fill="none"/></defs><text font-family="Georgia,'Times New Roman',serif" font-size="5.2" font-weight="600" letter-spacing="2.23" fill="currentColor" direction="ltr"><textPath href="#sl16" startOffset="0">IMPERIAL COLLEGE LONDON • EST 1907 • </textPath></text><circle cx="40" cy="40" r="38.6" stroke="currentColor" stroke-width="1.5"/><circle cx="40" cy="40" r="36.9" stroke="currentColor" stroke-width="0.5"/><circle cx="40" cy="40" r="24" stroke="currentColor" stroke-width="1"/><circle cx="40" cy="40" r="22.2" stroke="currentColor" stroke-width="3" stroke-dasharray="0.1 3.39" stroke-linecap="round"/><path d="M58.5,40.0 L61.2,40.0" stroke="currentColor" stroke-width="1.1"/><path d="M56.0,49.2 L58.4,50.6" stroke="currentColor" stroke-width="1.1"/><path d="M49.2,56.0 L50.6,58.4" stroke="currentColor" stroke-width="1.1"/><path d="M40.0,58.5 L40.0,61.2" stroke="currentColor" stroke-width="1.1"/><path d="M30.8,56.0 L29.4,58.4" stroke="currentColor" stroke-width="1.1"/><path d="M24.0,49.2 L21.6,50.6" stroke="currentColor" stroke-width="1.1"/><path d="M21.5,40.0 L18.8,40.0" stroke="currentColor" stroke-width="1.1"/><path d="M24.0,30.8 L21.6,29.4" stroke="currentColor" stroke-width="1.1"/><path d="M30.7,24.0 L29.4,21.6" stroke="currentColor" stroke-width="1.1"/><path d="M40.0,21.5 L40.0,18.8" stroke="currentColor" stroke-width="1.1"/><path d="M49.2,24.0 L50.6,21.6" stroke="currentColor" stroke-width="1.1"/><path d="M56.0,30.7 L58.4,29.4" stroke="currentColor" stroke-width="1.1"/><ellipse cx="40" cy="40" rx="13" ry="5.2" stroke="currentColor" stroke-width="0.8"/><ellipse cx="40" cy="40" rx="13" ry="5.2" transform="rotate(60 40 40)" stroke="currentColor" stroke-width="0.8"/><ellipse cx="40" cy="40" rx="13" ry="5.2" transform="rotate(120 40 40)" stroke="currentColor" stroke-width="0.8"/><circle cx="40" cy="40" r="2.1" fill="currentColor"/><circle cx="51.8" cy="42.2" r="1.05" fill="currentColor"/><circle cx="34" cy="33.5" r="1.05" fill="currentColor"/><circle cx="36" cy="49.5" r="1.05" fill="currentColor"/></svg></span><span class="mq-name" data-i18n="uni.s15">uni 15</span></span>
+            <span class="mq-item" style="--brand:#002D63"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,16 v-4 M37,13.5 h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M24,50 C24,34 30,22 40,22 C50,22 56,34 56,50" stroke="currentColor" stroke-width="1.5"/><path d="M40,22 V50" stroke="currentColor" stroke-width="1.1"/><path d="M24,50 C30,44 35,42 40,42 C45,42 50,44 56,50" stroke="currentColor" stroke-width="1"/><circle cx="24" cy="52.5" r="2.6" stroke="currentColor" stroke-width="1.2"/><circle cx="40" cy="52.5" r="2.6" stroke="currentColor" stroke-width="1.2"/><circle cx="56" cy="52.5" r="2.6" stroke="currentColor" stroke-width="1.2"/><path d="M20,60 h40 M24,64 h32" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><span class="mq-name" data-i18n="uni.s16">uni 16</span></span>
+            <span class="mq-item" style="--brand:#B31B1B"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><defs><path id="sl17" d="M40,8.5 a31.5,31.5 0 1,1 -0.02,0" fill="none"/></defs><text font-family="Georgia,'Times New Roman',serif" font-size="5.2" font-weight="600" letter-spacing="2.38" fill="currentColor" direction="ltr"><textPath href="#sl17" startOffset="0">CORNELL UNIVERSITY • FOUNDED 1865 • </textPath></text><circle cx="40" cy="40" r="38.6" stroke="currentColor" stroke-width="1.5"/><circle cx="40" cy="40" r="36.9" stroke="currentColor" stroke-width="0.5"/><circle cx="40" cy="40" r="24" stroke="currentColor" stroke-width="1"/><circle cx="40" cy="40" r="22.2" stroke="currentColor" stroke-width="3" stroke-dasharray="0.1 3.39" stroke-linecap="round"/><rect x="29.0" y="37.5" width="22" height="13" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,37.5 v13" stroke="currentColor" stroke-width="0.7"/><path d="M31.0,42.4 h7.6 M31.0,45.4 h7.6 M41.4,42.4 h7.6 M41.4,45.4 h7.6" stroke="currentColor" stroke-width="0.55"/><path d="M31.5,32.9 L26.4,31.0" stroke="currentColor" stroke-width="0.8"/><path d="M33.1,30.2 L28.9,26.7" stroke="currentColor" stroke-width="0.8"/><path d="M35.5,28.2 L32.7,23.4" stroke="currentColor" stroke-width="0.8"/><path d="M38.4,27.1 L37.5,21.7" stroke="currentColor" stroke-width="0.8"/><path d="M41.6,27.1 L42.5,21.7" stroke="currentColor" stroke-width="0.8"/><path d="M44.5,28.2 L47.2,23.4" stroke="currentColor" stroke-width="0.8"/><path d="M46.9,30.2 L51.1,26.7" stroke="currentColor" stroke-width="0.8"/><path d="M48.5,32.9 L53.6,31.0" stroke="currentColor" stroke-width="0.8"/><circle cx="40" cy="36" r="5" stroke="currentColor" stroke-width="1"/></svg></span><span class="mq-name" data-i18n="uni.s17">uni 17</span></span>
+            <span class="mq-item" style="--brand:#002A5C"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><path d="M40,17 l2.2,4.4 3.2,-1.8 -1,4.6 4.2,1.2 -3,3.4 3.6,2 -4.4,2.4 1.4,4.4 -4,-0.8 -2.2,5.4 -2.2,-5.4 -4,0.8 1.4,-4.4 -4.4,-2.4 3.6,-2 -3,-3.4 4.2,-1.2 -1,-4.6 3.2,1.8 Z" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M40,42 v6" stroke="currentColor" stroke-width="1.2"/><path d="M27,52 l4,3.5 -4,3.5 H53 l-4,-3.5 4,-3.5 Z" stroke="currentColor" stroke-width="0.9"/><text x="40" y="57.2" text-anchor="middle" font-family="Georgia,serif" font-size="3.1" font-weight="700" letter-spacing="0.7" fill="currentColor" direction="ltr">TORONTO</text></svg></span><span class="mq-name" data-i18n="uni.s18">uni 18</span></span>
+            <span class="mq-item" style="--brand:#003D7C"><span class="mq-crest" style="--w:74px" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.5"/><g transform="translate(40,34) scale(0.84) translate(-40,-34)"><path d="M40,9 C47,12.5 54,14.5 61,14.5 V37 C61,51 52,60.5 40,65 C28,60.5 19,51 19,37 V14.5 C26,14.5 33,12.5 40,9 Z" stroke="currentColor" stroke-width="1.3"/></g><circle cx="33" cy="22" r="4" stroke="currentColor" stroke-width="0.9"/><circle cx="47" cy="22" r="4" stroke="currentColor" stroke-width="0.9"/><circle cx="40" cy="28.5" r="4" stroke="currentColor" stroke-width="0.9"/><rect x="30.0" y="36.0" width="20" height="12" rx="1.5" stroke="currentColor" stroke-width="0.9"/><path d="M40,36.0 v12" stroke="currentColor" stroke-width="0.7"/><path d="M32.0,40.4 h6.6 M32.0,43.4 h6.6 M41.4,40.4 h6.6 M41.4,43.4 h6.6" stroke="currentColor" stroke-width="0.55"/><text x="40" y="57.5" text-anchor="middle" font-family="Georgia,serif" font-size="3.4" font-weight="700" letter-spacing="1.2" fill="currentColor" direction="ltr">NUS</text></svg></span><span class="mq-name" data-i18n="uni.s19">uni 19</span></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== HOW IT WORKS ===================== -->
+    <!-- Layout language follows the studdyai.com reference: huge centered
+         headings on white, circular pastel icon chips, STEP labels with
+         arrow connectors. All copy and artwork here is our own. -->
+    <section class="section how" id="how">
+      <div class="container">
+        <h2 class="section-title center"><span data-i18n="how.title1">From your question to</span> <span class="grad-text" data-i18n="how.title2">a lesson in seconds.</span></h2>
+
+        <ol class="steps">
+          <li class="step">
+            <span class="step-chip" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="30" height="30" fill="none"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+            </span>
+            <span class="step-label" data-i18n="how.step1Label">STEP 1</span>
+            <h3 data-i18n="how.step1Title">Ask anything</h3>
+            <p data-i18n="how.step1Text">Type or say your question: a homework problem, a concept you missed in class, anything from your courses.</p>
+          </li>
+          <li class="step-arrow" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none"><path d="M4 12h15m0 0-6-6m6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </li>
+          <li class="step">
+            <span class="step-chip" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="30" height="30" fill="none"><rect x="3" y="4" width="18" height="13" rx="2" stroke="currentColor" stroke-width="2"/><path d="M7 12c1.5-3 3.5 2 5.5-1s3.5-.5 4.5 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M8 21h8M12 17v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </span>
+            <span class="step-label" data-i18n="how.step2Label">STEP 2</span>
+            <h3 data-i18n="how.step2Title">Watch it explained</h3>
+            <p data-i18n="how.step2Text">Lysna draws and writes on a virtual whiteboard while talking you through each step out loud.</p>
+          </li>
+          <li class="step-arrow" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none"><path d="M4 12h15m0 0-6-6m6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </li>
+          <li class="step">
+            <span class="step-chip" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="30" height="30" fill="none"><path d="M12 3 2.5 8 12 13l7.5-3.9V15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 10.8V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-5.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </span>
+            <span class="step-label" data-i18n="how.step3Label">STEP 3</span>
+            <h3 data-i18n="how.step3Title">Practice and master</h3>
+            <p data-i18n="how.step3Text">Try similar problems, ask follow-ups, and keep going until the idea really clicks.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ===================== FEATURES / USE CASES ===================== -->
+    <!-- 2x2 card grid with pastel illustration panels, then wide split
+         cards with a stacked "deck" edge, both in the reference's language.
+         Illustrations are inline SVG doodles drawn for Lysna. -->
+    <section class="section features" id="features">
+      <div class="container">
+        <h2 class="section-title center"><span data-i18n="feat.title1">Made for how you</span> <span class="grad-text" data-i18n="feat.title2">actually study</span></h2>
+
+        <div class="uc-grid">
+          <article class="uc-card">
+            <div class="uc-art uc-art-1">
+              <img src="images/uc-physics.webp" alt="Hand-drawn physics notes with a wavelength diagram and an atom sketch" loading="lazy" />
+              <img class="uc-tutor" src="images/tutor-avatar.webp" alt="" aria-hidden="true" />
+              <span class="uc-bubble"><span data-i18n="feat.uc1Bubble">I have a question</span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true"><path d="M12 19V6m0 0-5 5m5-5 5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            </div>
+            <div class="uc-body">
+              <h3 data-i18n="feat.uc1Title">Walk me through this PDF</h3>
+              <p data-i18n="feat.uc1Text">Upload notes, slides or a chapter, and Lysna teaches it back to you at your pace.</p>
+            </div>
+          </article>
+
+          <article class="uc-card">
+            <div class="uc-art uc-art-2">
+              <img src="images/uc-math.webp" alt="Hand-drawn quadratic equation solved on a whiteboard with the factored form circled" loading="lazy" />
+              <img class="uc-tutor" src="images/tutor-avatar.webp" alt="" aria-hidden="true" />
+              <span class="uc-bubble"><span data-i18n="feat.uc2Bubble">Make sense?</span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true"><path d="M12 19V6m0 0-5 5m5-5 5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            </div>
+            <div class="uc-body">
+              <h3 data-i18n="feat.uc2Title">Help me with my homework</h3>
+              <p data-i18n="feat.uc2Text">Snap a problem and watch every step drawn out on the board, with the why behind each one.</p>
+            </div>
+          </article>
+
+          <article class="uc-card">
+            <div class="uc-art uc-art-3">
+              <img src="images/uc-anatomy.webp" alt="Hand-drawn anatomy study notes with green checkmarks" loading="lazy" />
+              <img class="uc-tutor" src="images/tutor-avatar.webp" alt="" aria-hidden="true" />
+            </div>
+            <div class="uc-body">
+              <h3 data-i18n="feat.uc3Title">Get me ready for the test</h3>
+              <p data-i18n="feat.uc3Text">Review your material together, then practice with questions built from it.</p>
+            </div>
+          </article>
+
+          <article class="uc-card">
+            <div class="uc-art uc-art-4">
+              <img src="images/uc-desk.webp" alt="Hand-drawn cozy study desk with a lamp, laptop and open book" loading="lazy" />
+              <img class="uc-tutor" src="images/tutor-avatar.webp" alt="" aria-hidden="true" />
+            </div>
+            <div class="uc-body">
+              <h3 data-i18n="feat.uc4Title">Teach me something new</h3>
+              <p data-i18n="feat.uc4Text">Pick any topic. Your tutor starts from zero and builds up, one board at a time.</p>
+            </div>
+          </article>
+        </div>
+
+        
+
+      </div>
+    </section>
+    <!-- ===================== UPLOAD / STICKY STACK FEATURES ===================== -->
+    <!-- Big rounded white cards that stack over each other while scrolling
+         (position: sticky, slight per-card top offset so the previous card
+         peeks out). Left: title + description. Right: a whiteboard-UI
+         mockup. Scroll-driven only, no JS, reduced-motion safe. -->
+    <section class="section stack-section" id="stack">
+      <div class="container">
+        <h2 class="section-title center"><span data-i18n="stack.title1">If you can upload it,</span><br /><span class="grad-text" data-i18n="stack.title2">we can teach it.</span></h2>
+        <div class="stack-cards">
+        <article class="stack-card" style="--i:0">
+          <div class="stack-text">
+            <h3 data-i18n="stack.c1t">title</h3>
+            <p data-i18n="stack.c1d">desc</p>
+          </div>
+          <div class="stack-visual v-upload">
+            <div class="pdf-card">
+              <svg class="pdf-ic" viewBox="0 0 72 64" fill="none" aria-hidden="true">
+                <path d="M22 4h24l12 12v30H22V4Z" fill="#ffffff" stroke="#e05c5c" stroke-width="2.6" stroke-linejoin="round"/>
+                <path d="M46 4v12h12" stroke="#e05c5c" stroke-width="2.6" stroke-linejoin="round"/>
+                <path d="M14 16h24l12 12v28H14V16Z" fill="#ffffff" stroke="#e05c5c" stroke-width="2.6" stroke-linejoin="round"/>
+                <path d="M38 16v12h12" stroke="#e05c5c" stroke-width="2.6" stroke-linejoin="round"/>
+                <path d="M27 34c1.5 -3.5 6 -4.5 8.5 -1.5c2.5 3 1 8 -3 9c-4 1 -8 -2 -7 -6c1 -4 6 -5 9 -3" stroke="#e05c5c" stroke-width="2" stroke-linecap="round" fill="none"/>
+                <text x="32" y="53" text-anchor="middle" font-size="9.5" font-weight="800" fill="#e05c5c">PDF</text>
+              </svg>
+              <span class="pdf-name" dir="ltr" data-i18n="stack.c1file">ملاحظاتي.pdf (3)</span>
+              <div class="pdf-actions">
+                <span class="mini-btn glow"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9l-6-6Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13 3v6h6" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span data-i18n="stack.c1add">أضف ملفاً</span></span>
+                <span class="mini-btn"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.6-5.6l-1.7 1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.6 5.6l1.7-1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="stack.c1url">أضف رابطاً</span></span>
+              </div>
+              <svg class="pdf-cursor" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-6.2 1.6L17 20l-2.7 1.3-3.2-6.4L7 17.6 6 3Z" fill="#22304e"/></svg>
+            </div>
+          </div>
+        
+</article>
+        <article class="stack-card" style="--i:1">
+          <div class="stack-text">
+            <h3 data-i18n="stack.c2t">title</h3>
+            <p data-i18n="stack.c2d">desc</p>
+          </div>
+          <div class="stack-visual v-board">
+            <svg class="board-art" viewBox="0 0 480 340" fill="none" aria-hidden="true">
+              <text x="24" y="38" font-size="19" font-weight="600" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr" data-i18n="stack.c2h1">القوة والتسارع</text>
+              <path d="M26 110h152" stroke="#9aa7bc" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M34 110l-7 8M50 110l-7 8M66 110l-7 8M82 110l-7 8M98 110l-7 8M114 110l-7 8M130 110l-7 8M146 110l-7 8M162 110l-7 8" stroke="#c3cbda" stroke-width="1.5" stroke-linecap="round"/>
+              <rect x="88" y="80" width="40" height="30" rx="2" fill="#dceafe" stroke="#2f86ee" stroke-width="2"/>
+              <path d="M94 110l12 -30M104 110l12 -30M114 110l12 -30" stroke="#9ec2f2" stroke-width="1.3"/>
+              <path d="M86 95H46" stroke="#1fa97a" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M46 95l9 -5M46 95l9 5" stroke="#1fa97a" stroke-width="2.4" stroke-linecap="round"/>
+              <text x="62" y="86" font-size="13" fill="#1fa97a" font-family="Caveat, Harmattan, cursive" direction="ltr">F</text>
+              <text x="66" y="127" font-size="11" fill="#1fa97a" text-anchor="middle" font-family="Caveat, Harmattan, cursive" direction="ltr">Friction</text>
+              <path d="M130 95h42" stroke="#e05c5c" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M172 95l-9 -5M172 95l-9 5" stroke="#e05c5c" stroke-width="2.4" stroke-linecap="round"/>
+              <text x="146" y="86" font-size="13" fill="#e05c5c" font-family="Caveat, Harmattan, cursive" direction="ltr">F</text>
+              <text x="151" y="127" font-size="11" fill="#e05c5c" text-anchor="middle" font-family="Caveat, Harmattan, cursive" direction="ltr">Applied Force</text>
+              <text x="24" y="152" font-size="14" font-weight="600" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr">Effects of Force:</text>
+              <text x="28" y="171" font-size="12.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">- Change in speed (acceleration)</text>
+              <text x="28" y="188" font-size="12.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">- Change in direction</text>
+              <text x="28" y="205" font-size="12.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">- Change in shape</text>
+              <path d="M34 316h160" stroke="#9aa7bc" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M42 316l-7 8M58 316l-7 8M74 316l-7 8M90 316l-7 8M106 316l-7 8M122 316l-7 8M138 316l-7 8M154 316l-7 8M170 316l-7 8M186 316l-7 8" stroke="#c3cbda" stroke-width="1.5" stroke-linecap="round"/>
+              <path d="M70 316L186 258" stroke="#6b7688" stroke-width="2" stroke-linecap="round"/>
+              <path d="M94 316q-15 -2 -19 -15" stroke="#6b7688" stroke-width="1.4" fill="none"/>
+              <text x="96" y="305" font-size="11" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">θ</text>
+              <g transform="rotate(-24 128 285)">
+                <rect x="110" y="273" width="36" height="24" rx="2" fill="#ffe9d8" stroke="#b45a1f" stroke-width="2"/>
+              </g>
+              <path d="M136 264l30 -14" stroke="#e05c5c" stroke-width="2.2" stroke-linecap="round"/>
+              <path d="M166 250l-10 0M166 250l-5 8" stroke="#e05c5c" stroke-width="2.2" stroke-linecap="round"/>
+              <text x="150" y="243" font-size="10.5" fill="#e05c5c" font-family="Caveat, Harmattan, cursive" direction="ltr">friction</text>
+              <path d="M118 288v20" stroke="#22304e" stroke-width="2" stroke-linecap="round"/>
+              <path d="M118 308l-5 -8M118 308l5 -8" stroke="#22304e" stroke-width="2" stroke-linecap="round"/>
+              <text x="126" y="306" font-size="10.5" fill="#22304e" font-family="Caveat, Harmattan, cursive" direction="ltr">mg</text>
+              <rect x="242" y="18" width="122" height="27" rx="7" fill="#dcf2dc" opacity=".85"/>
+              <text x="250" y="38" font-size="19" font-weight="600" fill="#1d7a4f" font-family="Caveat, Harmattan, cursive" direction="ltr" data-i18n="stack.c2h2">تركيب الخلية</text>
+              <g transform="translate(392 16) rotate(32)">
+                <rect x="0" y="0" width="7" height="22" fill="#ffd166" stroke="#2b3245" stroke-width="1.5"/>
+                <path d="M0 22L3.5 30L7 22Z" fill="#f6e3d3" stroke="#2b3245" stroke-width="1.3"/>
+                <path d="M2.6 27.4L3.5 30L4.4 27.4Z" fill="#2b3245"/>
+                <rect x="0" y="-4.5" width="7" height="5" rx="1.5" fill="#f2a0a0" stroke="#2b3245" stroke-width="1.3"/>
+              </g>
+              <path d="M270 116q0 -44 60 -45q60 1 60 45q0 44 -60 45q-60 -1 -60 -45Z" fill="#fffdf6" stroke="#c99e6b" stroke-width="1.8"/>
+              <path d="M277 116q0 -38 53 -39q53 1 53 39q0 38 -53 39q-53 -1 -53 -39Z" stroke="#e6c49a" stroke-width="1.2" stroke-dasharray="3 4" fill="none"/>
+              <circle cx="322" cy="118" r="18" fill="#f6dee6" stroke="#b25a78" stroke-width="1.8"/>
+              <circle cx="322" cy="118" r="14" stroke="#c98ba4" stroke-width="1" stroke-dasharray="2 3" fill="none"/>
+              <circle cx="322" cy="118" r="5.5" fill="#b25a78"/>
+              <path d="M342 106q14 8 11 24M348 100q20 10 15 34" stroke="#c98bb0" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+              <g transform="rotate(-25 288 92)"><ellipse cx="288" cy="92" rx="10" ry="5.5" fill="#fad9b8" stroke="#c08434" stroke-width="1.5"/><path d="M281 92q3.5 -4 7 0q3.5 4 7 0" stroke="#c08434" stroke-width="1.1" fill="none"/></g>
+              <g transform="rotate(20 366 142)"><ellipse cx="366" cy="142" rx="10" ry="5.5" fill="#fad9b8" stroke="#c08434" stroke-width="1.5"/><path d="M359 142q3.5 -4 7 0q3.5 4 7 0" stroke="#c08434" stroke-width="1.1" fill="none"/></g>
+              <path d="M282 134q8 -6 16 0M280 140q10 -7 20 0M282 146q8 -6 16 0" stroke="#7aa7d9" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+              <circle cx="352" cy="130" r="3.6" fill="#bda4ff"/>
+              <circle cx="300" cy="134" r="3" fill="#a5ddc4"/>
+              <circle cx="282" cy="118" r="1.7" fill="#a8b6cc"/><circle cx="356" cy="94" r="1.7" fill="#a8b6cc"/><circle cx="312" cy="146" r="1.7" fill="#a8b6cc"/><circle cx="342" cy="150" r="1.7" fill="#a8b6cc"/>
+              <text x="256" y="84" font-size="9.5" fill="#6b7688" text-anchor="end" font-family="Caveat, Harmattan, cursive" direction="ltr">Mitochondria</text>
+              <path d="M259 82L281 90" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="256" y="160" font-size="9.5" fill="#6b7688" text-anchor="end" font-family="Caveat, Harmattan, cursive" direction="ltr">Golgi Apparatus</text>
+              <path d="M259 158L282 142" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="256" y="178" font-size="9.5" fill="#6b7688" text-anchor="end" font-family="Caveat, Harmattan, cursive" direction="ltr">Cytoplasm</text>
+              <path d="M259 176L298 158" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="396" y="62" font-size="8.3" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Endoplasmic Reticulum</text>
+              <path d="M394 60L360 98" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="396" y="84" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Lysosomes</text>
+              <path d="M393 82L357 126" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="396" y="102" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Nucleolus</text>
+              <path d="M393 100L330 114" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="396" y="120" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Nucleus</text>
+              <path d="M393 118L342 119" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="396" y="138" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Peroxisomes</text>
+              <path d="M393 136L304 133" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="396" y="156" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Cell Membrane</text>
+              <path d="M393 154L388 136" stroke="#9aa7bc" stroke-width="1"/>
+              <g stroke="#cbb98f" stroke-width="1">
+                <rect x="245" y="192" width="227" height="75" fill="#fffdf4"/>
+                <path d="M245 207h227M245 222h227M245 237h227M245 252h227M330 192v75" fill="none"/>
+              </g>
+              <text x="252" y="203" font-size="10.5" font-weight="700" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr">Organelle</text>
+              <text x="337" y="203" font-size="10.5" font-weight="700" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr">Role in the 'Power Plant'</text>
+              <text x="252" y="218" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Nucleus</text>
+              <text x="337" y="218" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">The Control Center (Blueprints)</text>
+              <text x="252" y="233" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Mitochondria</text>
+              <text x="337" y="233" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">The Power House (ATP Gen)</text>
+              <text x="252" y="248" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Ribosomes</text>
+              <text x="337" y="248" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">The Factory Floor (Proteins)</text>
+              <text x="252" y="263" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Cell Membrane</text>
+              <text x="337" y="263" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Security Gates (Shipping)</text>
+            </svg>
+
+            <img class="uc2-avatar" src="images/tutor-boy.webp" alt="" loading="lazy" />
+            <span class="round-btn rb-p1" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M9 5.5v13M15 5.5v13" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span><span class="round-btn rb-p2" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M15 9c1.6 1.6 1.6 4.4 0 6M17.5 6.5c3 3 3 8 0 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+          </div>
+        </article>
+        <article class="stack-card" style="--i:2">
+          <div class="stack-text">
+            <h3 data-i18n="stack.c3t">title</h3>
+            <p data-i18n="stack.c3d">desc</p>
+          </div>
+          <div class="stack-visual v-board">
+            <svg class="board-art" viewBox="0 0 480 340" fill="none" aria-hidden="true">
+              <rect x="22" y="18" width="272" height="27" rx="7" fill="#bfe0ff" opacity=".7"/>
+              <text x="32" y="39" font-size="19" font-weight="600" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr" data-i18n="stack.c3h">النواة والمجال المغناطيسي</text>
+              <text x="30" y="82" font-size="15" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr">Magnetism: The magnetic</text>
+              <text x="30" y="101" font-size="15" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr">property of a material</text>
+              <text x="30" y="131" font-size="15" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr">Magnetic body: An object that</text>
+              <text x="30" y="150" font-size="15" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr">has magnetism</text>
+              <ellipse cx="358" cy="92" rx="78" ry="28" transform="rotate(-16 358 92)" stroke="#22304e" stroke-width="1.7" fill="none"/>
+              <circle cx="348" cy="84" r="10" fill="#f2a8a8" stroke="#d16a6a" stroke-width="1.6"/>
+              <path d="M344 84h8M348 80v8" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="364" cy="78" r="10" fill="#a8c8f0" stroke="#5b8bc9" stroke-width="1.6"/>
+              <circle cx="374" cy="92" r="10" fill="#f2a8a8" stroke="#d16a6a" stroke-width="1.6"/>
+              <path d="M370 92h8M374 88v8" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="352" cy="100" r="10" fill="#a8c8f0" stroke="#5b8bc9" stroke-width="1.6"/>
+              <circle cx="340" cy="94" r="9" fill="#f2a8a8" stroke="#d16a6a" stroke-width="1.6"/>
+              <circle cx="362" cy="94" r="8" fill="#f6c1c1" stroke="#d16a6a" stroke-width="1.6"/>
+              <circle cx="418" cy="62" r="10" fill="#d8f3dc" stroke="#1fa97a" stroke-width="1.8"/>
+              <text x="418" y="66" font-size="10" font-weight="700" fill="#1d7a4f" text-anchor="middle" font-family="Caveat, Harmattan, cursive" direction="ltr">N</text>
+              <text x="419" y="86" font-size="8.5" fill="#1d7a4f" text-anchor="middle" font-family="Caveat, Harmattan, cursive" direction="ltr">S</text>
+              <circle cx="297" cy="114" r="3" fill="#22304e"/>
+              <text x="281" y="104" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">- e</text>
+              <circle cx="38" cy="200" r="5" fill="#e05c5c"/>
+              <path d="M40 204L45 216" stroke="#8a93a3" stroke-width="1.8" stroke-linecap="round"/>
+              <text x="52" y="206" font-size="12.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Refer to example 4 in the text</text>
+              <text x="36" y="240" font-size="13" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Gold (Au): Diamagnetic -</text>
+              <text x="36" y="259" font-size="13" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Glass: Diamagnetic</text>
+            </svg>
+
+            <span class="uc2-bubble b-mid" data-i18n="stack.c3b">اشرح هذا الجزء مجدداً.</span>
+            <span class="round-btn rb-k1" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"><rect x="3" y="7" width="18" height="11" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M7 11h.01M11 11h.01M15 11h.01M7 14.5h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="round-btn rb-m1" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"><rect x="9" y="3.5" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+          </div>
+        </article>
+        <article class="stack-card" style="--i:3">
+          <div class="stack-text">
+            <h3 data-i18n="stack.c4t">title</h3>
+            <p data-i18n="stack.c4d">desc</p>
+          </div>
+          <div class="stack-visual v-board">
+            <svg class="board-art" viewBox="0 0 480 340" fill="none" aria-hidden="true">
+              <text x="24" y="40" font-size="16" font-weight="700" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr" data-i18n="stack.c4q1">السؤال ١٧</text>
+              <text x="24" y="60" font-size="11.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">What's the name of the tissue that</text>
+              <text x="24" y="75" font-size="11.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">looks like stacked flat cells, but it</text>
+              <text x="24" y="90" font-size="11.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">can stretch (found in the bladder)?</text>
+              <text x="24" y="113" font-size="13.5" fill="#2f86ee" font-family="Caveat, Harmattan, cursive" direction="ltr">Transitional epithelium</text>
+              <path d="M150 105l5 6 10 -13" stroke="#1fa97a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              <text x="24" y="145" font-size="16" font-weight="700" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr" data-i18n="stack.c4q2">السؤال ١٨</text>
+              <text x="24" y="164" font-size="11.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Last one: in the epidermis, which</text>
+              <text x="24" y="179" font-size="11.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">layer is the very top, dead layer</text>
+              <text x="24" y="194" font-size="11.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">that you shed?</text>
+              <text x="24" y="217" font-size="13.5" fill="#2f86ee" font-family="Caveat, Harmattan, cursive" direction="ltr">Stratum corneum</text>
+              <path d="M118 209l5 6 10 -13" stroke="#1fa97a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              <text x="24" y="249" font-size="16" font-weight="700" fill="#2b3245" font-family="Caveat, Harmattan, cursive" direction="ltr" data-i18n="stack.c4q3">السؤال ١٩</text>
+              <text x="24" y="268" font-size="11.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Which body cavity</text>
+              <text x="24" y="283" font-size="11.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">contains the heart?</text>
+              <text x="24" y="306" font-size="13.5" fill="#2f86ee" font-family="Caveat, Harmattan, cursive" direction="ltr">Pericardial cavity</text>
+              <path d="M124 298l5 6 10 -13" stroke="#1fa97a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              <text x="258" y="26" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Simple Diffusion</text>
+              <text x="350" y="26" font-size="9.5" fill="#44506b" font-family="Caveat, Harmattan, cursive" direction="ltr">Facilitated Diffusion</text>
+              <text x="258" y="40" font-size="8.5" fill="#8a93a3" font-family="Caveat, Harmattan, cursive" direction="ltr">Outside</text>
+              <circle cx="282" cy="32" r="2.2" fill="#7cc0ff"/><circle cx="294" cy="28" r="2.2" fill="#7cc0ff"/><circle cx="288" cy="38" r="2.2" fill="#7cc0ff"/>
+              <path d="M289 42v26" stroke="#5b8bc9" stroke-width="1.8"/>
+              <path d="M289 68l-4.5 -7M289 68l4.5 -7" stroke="#5b8bc9" stroke-width="1.8" stroke-linecap="round"/>
+              <circle cx="364" cy="32" r="2.4" fill="#f2a0c0"/><circle cx="356" cy="40" r="2.4" fill="#f2a0c0"/>
+              <path d="M382 34v10" stroke="#b25a98" stroke-width="1.8"/>
+              <path d="M382 44l-4.5 -7M382 44l4.5 -7" stroke="#b25a98" stroke-width="1.8" stroke-linecap="round"/>
+              <g fill="#ffcf99" stroke="#e08a3c" stroke-width="1.2">
+                <circle cx="266" cy="52" r="4.5"/><circle cx="278" cy="52" r="4.5"/><circle cx="290" cy="52" r="4.5"/><circle cx="302" cy="52" r="4.5"/><circle cx="314" cy="52" r="4.5"/><circle cx="326" cy="52" r="4.5"/><circle cx="338" cy="52" r="4.5"/><circle cx="350" cy="52" r="4.5"/><circle cx="362" cy="52" r="4.5"/>
+                <circle cx="266" cy="88" r="4.5"/><circle cx="278" cy="88" r="4.5"/><circle cx="290" cy="88" r="4.5"/><circle cx="302" cy="88" r="4.5"/><circle cx="314" cy="88" r="4.5"/><circle cx="326" cy="88" r="4.5"/><circle cx="338" cy="88" r="4.5"/><circle cx="350" cy="88" r="4.5"/><circle cx="362" cy="88" r="4.5"/>
+              </g>
+              <g stroke="#f0b26b" stroke-width="1.2" fill="none">
+                <path d="M264 57q3 7 0 13q-3 7 0 13M268 57q-3 7 0 13q3 7 0 13M276 57q3 7 0 13q-3 7 0 13M280 57q-3 7 0 13q3 7 0 13M288 57q3 7 0 13q-3 7 0 13M292 57q-3 7 0 13q3 7 0 13M300 57q3 7 0 13q-3 7 0 13M304 57q-3 7 0 13q3 7 0 13M312 57q3 7 0 13q-3 7 0 13M316 57q-3 7 0 13q3 7 0 13M324 57q3 7 0 13q-3 7 0 13M328 57q-3 7 0 13q3 7 0 13M336 57q3 7 0 13q-3 7 0 13M340 57q-3 7 0 13q3 7 0 13M348 57q3 7 0 13q-3 7 0 13M352 57q-3 7 0 13q3 7 0 13M360 57q3 7 0 13q-3 7 0 13M364 57q-3 7 0 13q3 7 0 13"/>
+              </g>
+              <rect x="374" y="42" width="24" height="56" rx="9" fill="#d9ccf7" stroke="#7b6cf0" stroke-width="1.8"/>
+              <path d="M386 60v22" stroke="#b25a98" stroke-width="1.8"/>
+              <path d="M386 82l-4.5 -7M386 82l4.5 -7" stroke="#b25a98" stroke-width="1.8" stroke-linecap="round"/>
+              <circle cx="380" cy="106" r="2.4" fill="#f2a0c0"/><circle cx="390" cy="110" r="2.4" fill="#f2a0c0"/>
+              <circle cx="282" cy="104" r="2.2" fill="#7cc0ff"/><circle cx="294" cy="108" r="2.2" fill="#7cc0ff"/>
+              <text x="258" y="114" font-size="8.5" fill="#8a93a3" font-family="Caveat, Harmattan, cursive" direction="ltr">Inside</text>
+              <text x="312" y="126" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Cell Membrane</text>
+              <path d="M326 120L330 96" stroke="#9aa7bc" stroke-width="1"/>
+              <path d="M288 172q-4 -9 3 -13l9 -4q4 -6 11 -2l13 7q6 3 4 10q-2 7 -10 7l-19 1q-8 0 -11 -6Z" fill="#f6e3d3" stroke="#b98a6a" stroke-width="1.8"/>
+              <path d="M302 158q-2 -6 4 -8" stroke="#b98a6a" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+              <path d="M322 162q46 -12 86 -8q10 1 10 13q0 12 -10 13q-40 4 -86 -4Z" fill="#f6e3d3" stroke="#b98a6a" stroke-width="1.8"/>
+              <text x="368" y="216" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Antecubital</text>
+              <path d="M384 210L398 182" stroke="#9aa7bc" stroke-width="1"/>
+              <text x="290" y="216" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Antebrachium</text>
+              <path d="M308 210L342 180" stroke="#9aa7bc" stroke-width="1"/>
+              <path d="M352 236q24 -10 46 0" stroke="#a8815e" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+              <path d="M372 244q-18 10 -16 34q2 20 20 24q14 3 18 -8q3 -10 -2 -30q-4 -16 -20 -20Z" fill="#f8ecdc" stroke="#a8815e" stroke-width="1.6"/>
+              <circle cx="404" cy="262" r="13" fill="#f3e2cf" stroke="#a8815e" stroke-width="1.8"/>
+              <path d="M400 274L394 312M410 272L408 310" stroke="#a8815e" stroke-width="2" stroke-linecap="round"/>
+              <path d="M388 240q10 -8 20 -2" stroke="#a8815e" stroke-width="2" fill="none" stroke-linecap="round"/>
+              <circle cx="400" cy="252" r="17" stroke="#e05c5c" stroke-width="2.2" fill="none"/>
+              <text x="418" y="226" font-size="9.5" fill="#6b7688" font-family="Caveat, Harmattan, cursive" direction="ltr">Acromion</text>
+              <path d="M420 230L408 244" stroke="#9aa7bc" stroke-width="1"/>
+            </svg>
+
+            <span class="uc2-bubble b-br2" data-i18n="stack.c4b">صحيح! 🎉</span>
+            <img class="uc2-avatar" src="images/tutor-girl.webp" alt="" loading="lazy" />
+          </div>
+        </article>
+        </div>
+      </div>
+    </section>
+
+
+
+    <!-- ===================== PRICING (placeholder) ===================== -->
+    <section class="section pricing" id="pricing">
+      <div class="container">
+        <h2 class="section-title center"><span data-i18n="price.title1">Simple pricing,</span> <span class="grad-text" data-i18n="price.title2">coming soon</span></h2>
+
+        <div class="pricing-card">
+          <span class="pricing-badge" data-i18n="price.badge">Early access</span>
+          <h3 data-i18n="price.cardTitle">Lysna is free to start today</h3>
+          <p data-i18n="price.cardText">Plans and pricing will be announced here soon. Jump in now and be first to know.</p>
+          <a class="btn btn-primary btn-lg" href="signin.html">
+            <span data-i18n="price.cta">Start for free</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M5 12h14m0 0-6-6m6 6-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== FAQ ===================== -->
+    <section class="section faq" id="faq">
+      <div class="container container-narrow">
+        <h2 class="section-title center" data-i18n="faq.title">Questions, answered</h2>
+
+        <!-- Accordion: one answer open at a time, wired up in js/main.js -->
+        <div class="faq-list">
+          <div class="faq-item">
+            <button class="faq-q" type="button" id="faq-q1" aria-expanded="false" aria-controls="faq-a1">
+              <span data-i18n="faq.q1">What is Lysna?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+            </button>
+            <div class="faq-a" id="faq-a1" role="region" aria-labelledby="faq-q1"><p data-i18n="faq.a1">Lysna is an AI tutor for students. It explains lessons and homework problems on a virtual whiteboard with voice, like a teacher at the board, available whenever you are.</p></div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" id="faq-q2" aria-expanded="false" aria-controls="faq-a2">
+              <span data-i18n="faq.q2">Which subjects does it cover?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+            </button>
+            <div class="faq-a" id="faq-a2" role="region" aria-labelledby="faq-q2"><p data-i18n="faq.a2">Lysna focuses on core school subjects like math, physics and chemistry, and keeps expanding to more.</p></div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" id="faq-q3" aria-expanded="false" aria-controls="faq-a3">
+              <span data-i18n="faq.q3">Is Lysna free?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+            </button>
+            <div class="faq-a" id="faq-a3" role="region" aria-labelledby="faq-q3"><p data-i18n="faq.a3">You can start for free today. Paid plans will be announced when pricing launches.</p></div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" id="faq-q4" aria-expanded="false" aria-controls="faq-a4">
+              <span data-i18n="faq.q4">Which languages does Lysna speak?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+            </button>
+            <div class="faq-a" id="faq-a4" role="region" aria-labelledby="faq-q4"><p data-i18n="faq.a4">Lysna is launching in English, and we are working on Arabic next.</p></div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" id="faq-q5" aria-expanded="false" aria-controls="faq-a5">
+              <span data-i18n="faq.q5">Does it work on my phone?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+            </button>
+            <div class="faq-a" id="faq-a5" role="region" aria-labelledby="faq-q5"><p data-i18n="faq.a5">Yes, Lysna runs in the browser, so it works on phones, tablets and computers with nothing to install.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== FINAL CTA ===================== -->
+    <section class="section final-cta" id="get-started">
+      <div class="container">
+        <div class="cta-panel">
+          <h2 class="section-title center"><span data-i18n="final.title1">Whatever you are studying,</span><br><span class="grad-text" data-i18n="final.title2">your whiteboard tutor is ready.</span></h2>
+          <p class="section-sub center" data-i18n="final.sub">Free to start. No credit card required.</p>
+          <div class="final-cta-row">
+            <a class="btn btn-primary btn-lg" href="signin.html">
+              <span data-i18n="final.cta">Start for free</span>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M5 12h14m0 0-6-6m6 6-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================== FOOTER ===================== -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <nav class="footer-links" aria-label="Footer">
+        <a href="#how" data-i18n="nav.how">How it works</a>
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#pricing" data-i18n="nav.pricing">Pricing</a>
+        <a href="#faq" data-i18n="nav.faq">FAQ</a>
+      </nav>
+      <div class="footer-brand">
+        <a class="nav-logo footer-logo" href="#hero" aria-label="Lysna home">
+          <img class="nav-logo-img" src="images/lysna-wordmark.png" alt="Lysna" width="84" height="30" />
+        </a>
+        <p class="footer-copy">© 2026 Lysna · <span data-i18n="footer.tag">Learn anything, one whiteboard at a time.</span></p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/i18n.js"></script>
+  <script src="js/main-v2.js"></script>
+</body>
+</html>

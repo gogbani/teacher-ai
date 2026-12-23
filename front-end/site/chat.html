@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lysna chat</title>
+<meta name="description" content="Your Lysna AI whiteboard tutor chat." />
+<link rel="icon" type="image/png" href="images/favicon.png" />
+<link rel="apple-touch-icon" href="images/apple-touch-icon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700&family=Patrick+Hand&family=Harmattan:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/chat-settings-lessons-v1.css">
+<link rel="stylesheet" href="css/chat-subscription-v1.css">
+<link rel="stylesheet" href="css/chat-plan-motion-v1.css">
+<link rel="stylesheet" href="css/whiteboard-hover-v1.css">
+<link rel="stylesheet" href="css/whiteboard-notebook-v2.css">
+<link rel="stylesheet" href="css/whiteboard-playback-v2.css">
+<link rel="stylesheet" href="css/whiteboard-ink-v1.css">
+<script src="js/i18n-resolve.js"></script>
+<script>try{LysnaI18nResolve.applyDocumentLang();}catch(e){}</script>
+<style>
+.board-start-status {
+  max-width: min(29rem, 100%); margin: .9rem auto 0; color: var(--ink);
+  text-align: center; font-size: .95rem; line-height: 1.55;
+}
+.board-start-status[hidden] { display: none; }
+.board-start.is-preparing > .bs-logo,
+.board-start.is-preparing > .bs-line { display: none; }
+.board-start-status:is([data-state="loading"],[data-state="slow"]) { margin: .1rem 0 0; font-weight: 600; }
+.board-start-status:is([data-state="loading"],[data-state="slow"])::before {
+  content: ''; display: inline-block; width: .95rem; height: .95rem; box-sizing: border-box;
+  margin-inline-end: .45rem; vertical-align: -.11rem;
+  border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%;
+  animation: board-start-spin .8s linear infinite;
+}
+@keyframes board-start-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .board-start-status:is([data-state="loading"],[data-state="slow"])::before { animation: none; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app" data-mode="chat">
+      <script>try{if(localStorage.getItem("lysna-theme")==="night"){document.documentElement.setAttribute("data-theme","night");}}catch(e){}</script>
+
+  <!-- drawer sidebar (hidden by default, like the reference) -->
+  <aside class="side" id="side" hidden>
+    <div class="side-menu-view" id="sideMenuView">
+    <div class="side-top">
+      <a class="logo" href="index.html" aria-label="Lysna home"><img class="logo-img logo-img-side" src="images/lysna-wordmark.png" alt="Lysna"></a>
+      <button class="icon-btn side-close" id="sideClose" aria-label="Close menu">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <button class="new-chat">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span data-i18n="chat.new">New chat</span>
+    </button>
+    <nav class="recents">
+      <p class="recents-label" data-i18n="chat.recent">Recent chats</p>
+      <button class="recent"><span data-i18n="chat.r1">Quadratic equations, homework 4</span></button>
+      <button class="recent"><span data-i18n="chat.r2">Physics: Newton's laws</span></button>
+      <button class="recent"><span data-i18n="chat.r3">Fractions practice</span></button>
+    </nav>
+    <div class="side-bottom">
+      <button class="sub-card" id="subOpen" type="button">
+        <span class="sub-in">
+          <span class="sub-row">
+            <canvas class="sub-orb" id="subOrb" width="96" height="96" aria-hidden="true"></canvas>
+            <span class="sub-meta"><small data-i18n="sub.plans">Lysna plans</small><strong data-i18n="sub.pick">Pick your plan</strong></span>
+            <span class="sub-pill" data-i18n="sub.upgrade">Upgrade</span>
+          </span>
+          <span class="sub-go"><span data-i18n="sub.manage">Manage subscription</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true"><path d="m14.5 7-5 5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </span>
+      </button>
+      <button class="side-btn" id="settingsBtn">
+        <span class="side-chip" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span data-i18n="chat.settings">Settings</span>
+        <svg class="side-chev" viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true"><path d="m14.5 7-5 5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="account"><span class="avatar">L</span><span class="account-mail" data-i18n="chat.yourAccount">Your account</span></div>
+    </div>
+    </div>
+    <div class="side-plans-view" id="sidePlansView" hidden>
+      <div class="side-top plans-top">
+        <button class="icon-btn side-close" id="plansBack" type="button" data-i18n-aria="chat.settingsMenu" aria-label="Back to menu">
+          <span class="plans-back-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </button>
+        <span class="plans-title" data-i18n="sub.title">Manage subscription</span>
+      </div>
+      <div class="plans-scroll">
+        <p class="plans-label" data-i18n="sub.plansList">Subscription plans</p>
+        <div class="plan-card plan-plus">
+          <div class="plan-overview">
+            <div class="plan-details">
+              <div class="plan-head">
+                <span class="plan-ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M13 2 4.5 13.5h5L8.5 22 19 10.5h-5L13 2z" fill="#7c86e8"/></svg></span>
+                <span class="plan-nm"><strong data-i18n="sub.plus">Plus</strong><small data-i18n="sub.plusDur">7 days</small></span>
+              </div>
+              <div class="plan-price"><b dir="ltr">$8</b><small data-i18n="sub.plusPer">/ 7 days</small></div>
+              <p class="plan-allowance" data-i18n="sub.plusAllowance">50 lessons per week</p>
+            </div>
+            <svg class="plan-ornament" viewBox="0 0 104 105" aria-hidden="true" focusable="false" fill="none">
+            <defs>
+              <linearGradient id="planPlusBack" x1="22" y1="33" x2="68" y2="78" gradientUnits="userSpaceOnUse"><stop stop-color="#f5f6ff"/><stop offset="1" stop-color="#a3afea"/></linearGradient>
+              <linearGradient id="planPlusFront" x1="35" y1="28" x2="80" y2="77" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset=".52" stop-color="#e8edff"/><stop offset="1" stop-color="#bbc8ff"/></linearGradient>
+            </defs>
+            <ellipse cx="53" cy="57" rx="37" ry="20" fill="#b3bfff" fill-opacity=".13" transform="rotate(-27 53 57)"/>
+            <ellipse class="orn-ring" cx="53" cy="57" rx="42" ry="14" stroke-width="1.25" stroke-dasharray="19 6 65 10" transform="rotate(-22 53 57)"/>
+            <g class="orn-piece">
+              <rect x="27" y="31" width="33" height="45" rx="7" transform="rotate(-19 27 31)" fill="url(#planPlusBack)" stroke="#8f9fe9" stroke-opacity=".52"/>
+              <rect x="40" y="27" width="35" height="48" rx="8" transform="rotate(13 40 27)" fill="url(#planPlusFront)" stroke="#fff" stroke-width="1.5"/>
+              <path d="m45 43 15 3.5m-17 4.5 10 2.4" stroke="#8793db" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="57" cy="63" r="6.5" fill="#7784e6"/><path d="m54 63 2 2 3.8-4.2" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
+            <path class="orn-spark" d="M81 23q1.3 4.7 5 5-3.7.5-5 5-1.3-4.5-5-5 3.7-.3 5-5Z" fill="#8a87ed"/>
+            <circle class="orn-spark late" cx="23" cy="72" r="2.9" fill="#827be1"/>
+            <circle cx="80" cy="75" r="1.7" fill="#9ba7e7"/>
+          </svg>
+          </div>
+          <button class="plan-btn plan-btn-dark" type="button" disabled data-i18n="sub.subPlus">Subscribe to Plus</button>
+        </div>
+        <div class="plan-card plan-pro">
+          <div class="plan-overview">
+            <div class="plan-details">
+              <div class="plan-head">
+                <span class="plan-ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M5 16 3 6.5 8.5 10 12 4.5 15.5 10 21 6.5 19 16H5zm0 2.2h14v1.8H5v-1.8z" fill="#fff"/></svg></span>
+                <span class="plan-nm"><strong data-i18n="sub.pro">Pro</strong><small data-i18n="sub.proDur">Full month</small></span>
+              </div>
+              <div class="plan-price"><b dir="ltr">$21</b><small data-i18n="sub.proPer">/ month</small></div>
+              <p class="plan-allowance" data-i18n="sub.proAllowance">150 lessons per month</p>
+            </div>
+            <svg class="plan-ornament" viewBox="0 0 104 105" aria-hidden="true" focusable="false" fill="none">
+            <defs>
+              <linearGradient id="planProGem" x1="39" y1="27" x2="73" y2="77" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset=".45" stop-color="#ece6ff"/><stop offset="1" stop-color="#ab98ff"/></linearGradient>
+            </defs>
+            <ellipse cx="52" cy="55" rx="39" ry="23" transform="rotate(-25 52 55)" fill="#fff" fill-opacity=".095"/>
+            <ellipse class="orn-ring" cx="52" cy="54" rx="44" ry="14" stroke-width="1.3" stroke-dasharray="24 5 63 7" transform="rotate(-25 52 54)"/>
+            <g class="orn-piece">
+              <path d="M52 21c4.8 17.4 11.6 24.2 27 30-15.4 5.8-22.2 12.6-27 30-4.8-17.4-11.6-24.2-27-30 15.4-5.8 22.2-12.6 27-30Z" fill="url(#planProGem)" stroke="#fff" stroke-opacity=".58" stroke-width="1.2"/>
+              <path d="M52 21v30H25c15.4-5.8 22.2-12.6 27-30Z" fill="#fff" fill-opacity=".50"/>
+              <path d="M52 51h27c-15.4 5.8-22.2 12.6-27 30V51Z" fill="#a98bf2" fill-opacity=".42"/>
+              <path d="M52 29v22l-16 1" stroke="#fff" stroke-opacity=".65" stroke-width="1.1" stroke-linecap="round"/>
+            </g>
+            <path class="orn-spark" d="M79 23q1.4 5.8 6.4 6.4-5 .6-6.4 6.4-1.4-5.8-6.4-6.4 5-.6 6.4-6.4Z" fill="#fff"/>
+            <path class="orn-spark late" d="M23 66q1 4 4.3 4.3-3.3.5-4.3 4.3-1-3.8-4.3-4.3 3.3-.3 4.3-4.3Z" fill="#faf3ff"/>
+            <circle cx="81" cy="65" r="2.2" fill="#fff" fill-opacity=".65"/>
+          </svg>
+          </div>
+          <button class="plan-btn" type="button" disabled data-i18n="sub.subPro">Subscribe to Pro</button>
+        </div>
+        <div class="plan-card plan-ultra">
+          <span class="plan-soon" data-i18n="sub.soon">Coming soon</span>
+          <div class="plan-head">
+            <span class="plan-ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M18.6 6.6c-1.44 0-2.8.56-3.77 1.53L12 10.7 9.17 8.13C8.2 7.16 6.84 6.6 5.4 6.6 2.42 6.6 0 9.02 0 12s2.42 5.4 5.4 5.4c1.44 0 2.8-.56 3.77-1.53L12 13.3l2.83 2.57c.97.97 2.33 1.53 3.77 1.53 2.98 0 5.4-2.42 5.4-5.4s-2.42-5.4-5.4-5.4zM5.4 15.2c-1.76 0-3.2-1.44-3.2-3.2s1.44-3.2 3.2-3.2c.86 0 1.68.34 2.26.94l2.02 2.26-2.02 2.26c-.58.6-1.4.94-2.26.94zm13.2 0c-.86 0-1.68-.34-2.26-.94l-2.02-2.26 2.02-2.26c.58-.6 1.4-.94 2.26-.94 1.76 0 3.2 1.44 3.2 3.2s-1.44 3.2-3.2 3.2z" fill="#b9bdd0"/></svg></span>
+            <span class="plan-nm"><strong data-i18n="sub.ultra">Ultra</strong><small data-i18n="sub.ultraDur">Annual</small></span>
+          </div>
+          <button class="plan-btn" type="button" disabled data-i18n="sub.soon">Coming soon</button>
+        </div>
+        <p class="plans-note"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v5m0-8.5v.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="sub.payOff">Payments are not enabled yet, prices are shown for preview.</span></p>
+      </div>
+    </div>
+  </aside>
+  <div class="backdrop" id="backdrop" hidden></div>
+
+  <div class="flow" id="flow">
+    <!-- minimal top bar -->
+    <header class="topbar">
+      <div class="topbar-start">
+        <div class="model-select" id="titleMenu">
+          <button class="title-btn lang-select-btn" type="button" aria-haspopup="menu" aria-expanded="false">
+            <img class="logo-img logo-img-sm" src="images/lysna-wordmark.png" alt="Lysna">
+            <svg class="lang-caret" viewBox="0 0 24 24" width="16" height="16" fill="none"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="lang-menu" role="menu" hidden>
+            <button class="lang-option is-active" role="menuitem" data-mode="0"><span><strong data-i18n="chat.mode1">Step by step</strong><small data-i18n="chat.mode1d">Full explanation on the board</small></span></button>
+            <button class="lang-option" role="menuitem" data-mode="2"><span><strong data-i18n="chat.mode3">Practice mode</strong><small data-i18n="chat.mode3d">Questions to test yourself</small></span></button>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-end">
+        <button class="icon-btn timer-btn" id="timerBtn" type="button" data-i18n-aria="chat.timer" aria-label="Study timer">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none"><circle cx="12" cy="13" r="7.5" stroke="currentColor" stroke-width="1.8"/><path d="M12 9.5V13l2.5 2M9 3.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span class="timer-badge" id="timerBadge" hidden>25:00</span>
+        </button>
+        <button class="icon-btn" id="menuBtn" aria-label="Menu">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- airy stage -->
+    <main class="stage">
+      <!-- conversation (hidden until the first message) -->
+      <section class="msgs" id="msgsView" hidden></section>
+
+      <!-- greeting state (chat start) -->
+      <section class="greet" id="greetView">
+        <!-- Decorative editorial collage: pure art, no pointer events,
+             hidden from assistive tech. It lives only inside #greetView,
+             so it disappears with the greeting once a chat starts or the
+             Whiteboard/Curricula tabs open. -->
+        <div class="greet-collage" aria-hidden="true">
+          <figure class="gc gc-card gc-gradstrip"><img src="images/collage-grad-strip.webp" alt="" width="504" height="504" /></figure>
+          <figure class="gc gc-card gc-cap"><img src="images/collage-cap.webp" alt="" width="512" height="512" /></figure>
+          <figure class="gc gc-card gc-reader"><img src="images/collage-reader.webp" alt="" width="512" height="512" /></figure>
+          <figure class="gc gc-card gc-study"><img src="images/collage-study-strip.webp" alt="" width="504" height="504" /></figure>
+          <figure class="gc gc-pop gc-pencil"><img src="images/collage-pencil.webp" alt="" width="220" height="220" /></figure>
+          <figure class="gc gc-pop gc-balloon"><img src="images/collage-balloon.webp" alt="" width="260" height="260" /></figure>
+          <figure class="gc gc-pop gc-books"><img src="images/collage-books.webp" alt="" width="320" height="320" /></figure>
+          <figure class="gc gc-pop gc-scroll"><img src="images/collage-scroll.webp" alt="" width="300" height="300" /></figure>
+          <figure class="gc gc-pop gc-apple"><img src="images/collage-apple.webp" alt="" width="480" height="480" /></figure>
+        </div><img class="greet-logo" src="images/lysna-wordmark.png" alt="Lysna">
+        <h1 class="greet-line" data-i18n="chat.greetBig">How can I help you today?</h1>
+      </section>
+
+      <!-- board start state (Gemini-style page, before any lesson) -->
+      <section class="board-start" id="boardStartView" hidden>
+        <img class="bs-logo" src="images/lysna-wordmark.png" alt="Lysna">
+        <h1 class="bs-line" data-i18n="chat.boardBig">What do you want me to explain today?</h1>
+        <p class="board-start-status" id="boardStartStatus" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+      </section>
+    </main>
+
+    <!-- bottom dock -->
+    <footer class="dock">
+      <div class="modes">
+        <button class="mode is-active" type="button" data-i18n="chat.modeChat">Chat</button>
+        <button class="mode" type="button" data-i18n="chat.modeBoard">Whiteboard</button>
+        <button class="mode" type="button" id="booksModeBtn" data-i18n="chat.modeBooks">Curricula</button>
+      </div>
+      <div class="chips" id="chipsBar" hidden></div>
+      <div class="prompt">
+        <button class="prompt-btn" id="attachBtn" data-i18n-aria="chat.attach" aria-label="Attach a photo">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <textarea class="prompt-input" id="promptInput" rows="1" dir="auto" enterkeyhint="send" autocomplete="off" data-i18n-ph="chat.placeholder" placeholder="Ask Lysna anything..."></textarea>
+        <button class="prompt-btn prompt-send" id="sendBtn" data-i18n-aria="chat.send" aria-label="Send" hidden>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M12 19V5m0 0-6 6m6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="prompt-btn" id="micBtn" data-i18n-aria="chat.mic" aria-label="Voice message">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <input type="file" id="attachInput" accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.txt" hidden>
+    </footer>
+  </div>
+
+  <!-- whiteboard overlay (demo lesson) -->
+  <aside class="board" id="board" aria-label="Whiteboard" hidden>
+    <div class="board-head">
+      <span class="board-title">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none"><rect x="3" y="5" width="18" height="13" rx="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M9 21h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <strong data-i18n="chat.modeBoard">Whiteboard</strong>
+      </span>
+      <div class="board-tools">
+        <button class="tool is-active" data-color="#6d85e8" style="--tc:#6d85e8" aria-label="Blue pen"><i></i></button>
+        <button class="tool" data-color="#b3a5ec" style="--tc:#b3a5ec" aria-label="Lavender pen"><i></i></button>
+        <button class="tool" data-color="#9aa8ee" style="--tc:#9aa8ee" aria-label="Periwinkle pen"><i></i></button>
+        <span class="tool-sep"></span>
+        <button class="tool-icon" id="eraserBtn" aria-label="Eraser">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none"><path d="m5 15 8.5-8.5a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L11 19H7l-2-2a1.5 1.5 0 0 1 0-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="tool-icon" id="undoBtn" aria-label="Undo">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none"><path d="M8 5 4 9l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 9h9a6 6 0 0 1 0 12h-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <button class="icon-btn" id="boardClose" aria-label="Close whiteboard">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="board-canvas-wrap">
+      <svg class="draw-layer" id="drawLayer" aria-hidden="true"></svg>
+      <svg class="board-canvas" viewBox="0 0 640 430" fill="none" aria-label="Whiteboard: solving 2x + 6 = 14">
+        <g class="lesson">
+        <text x="48" y="54" class="cv-label" data-i18n="chat.cvLabel">From your photo</text>
+        <text x="48" y="104" class="cv-eq">2x + 6 = 14</text>
+        <text x="360" y="80" class="cv-note">take 6 from both sides</text>
+        <path d="M352 88 q-60 26 -140 30" stroke="#b3a5ec" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 7"/>
+        <path d="M212 118 l10 -2 -4 10" stroke="#b3a5ec" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="86" y="152" class="cv-op">− 6</text>
+        <text x="216" y="152" class="cv-op">− 6</text>
+        <path d="M46 172 q90 8 264 0" stroke="#b9c6f6" stroke-width="3" stroke-linecap="round"/>
+        <text x="48" y="220" class="cv-eq2">2x = 8</text>
+        <path d="M44 232 q60 10 130 0" stroke="#8aa1f0" stroke-width="3" stroke-linecap="round"/>
+        <text x="360" y="196" class="cv-note">now divide both sides by 2</text>
+        <path d="M352 204 q-70 44 -132 76" stroke="#b3a5ec" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 7"/>
+        <path d="M220 280 l11 -1 -5 9" stroke="#b3a5ec" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="78" y="282" class="cv-op">÷ 2</text>
+        <text x="170" y="282" class="cv-op">÷ 2</text>
+        <rect x="38" y="306" width="128" height="52" rx="14" fill="#f2f3fc"/>
+        <text x="62" y="342" class="cv-result">x = 4</text>
+        <path d="M36 330 q-6 -26 40 -30 q70 -6 96 8 q16 12 6 30 q-14 24 -72 22 q-60 -2 -70 -16" stroke="#6d85e8" stroke-width="3" stroke-linecap="round"/>
+        <path d="M196 322 l10 12 18 -22" stroke="#93a7e6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="228" y="330" class="cv-check">check: 2(4) + 6 = 14 ✓</text>
+        </g>
+      </svg>
+      <div class="board-empty"><p data-i18n="chat.boardBig">What do you want me to explain today?</p></div>
+    </div>
+  </aside>
+
+  <!-- lesson whiteboard session: opens when the student asks a question or uploads -->
+  <aside class="sheet wb-top-mode" id="sheet" aria-label="Lesson whiteboard" hidden>
+    <button class="wb-menu" id="sheetClose" type="button" aria-controls="side" aria-expanded="false" data-i18n-aria="chat.wbMenu" aria-label="Menu">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <div class="wb-pill">
+      <span class="wb-subject-chip" id="wbSubjectChip" hidden></span>
+      <button class="wb-pill-btn" id="wbDownload" type="button" data-i18n-aria="chat.wbDownload" aria-label="Download">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="wb-pill-btn" id="wbFullscreen" type="button" data-i18n-aria="chat.wbFullscreen" aria-label="Fullscreen" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="3 3"/></svg>
+      </button>
+    </div>
+    <div class="wb-follow-hud">
+      <button class="wb-follow-pill is-following" id="wbFollowPill" type="button" aria-pressed="true">
+        <span class="wb-live-dot" aria-hidden="true"></span>
+        <span data-i18n="chat.wbFollowPill">Following the explanation</span>
+      </button>
+      <p class="wb-gesture-hint" data-i18n="chat.wbGestureHint">Scroll or drag to move. Pinch or Ctrl+scroll to zoom.</p>
+    </div>
+    <div class="sheet-body" id="sheetBody" tabindex="0" role="region" aria-label="Lesson board">
+      <div class="sheet-sizer" id="sheetSizer">
+        <div class="sheet-canvas" id="sheetCanvas">
+          <aside class="wb-rail" id="wbRail" aria-label="Lesson media" hidden></aside>
+          <div class="wb-main" id="wbMain">
+            <header class="wb-lesson-head">
+              <h2 class="wb-lesson-title" id="sheetCardLabel"></h2>
+              <div class="wb-lesson-meta" id="sheetMetaChips"></div>
+            </header>
+            <div class="sheet-card-body" id="sheetCardBody"></div>
+            <div class="wb-lesson-content" id="wbLessonContent">
+              <div class="sheet-steps" id="sheetSteps"></div>
+              <div class="wb-drawing" id="wbDrawing" hidden></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- Narration and input share a safe-area-aware dock on compact screens. -->
+    <div class="wb-lesson-dock" id="wbLessonDock">
+    <div class="wb-caption" id="wbCaption">
+      <p data-i18n="chat.wbCaption">Let us walk through it together, step by step. Ask me about any point.</p>
+    </div>
+    <div class="wb-tutor">
+      <button class="wb-avatar-btn wb-launcher" id="wbLauncher" type="button" aria-expanded="false" aria-controls="wbControlCluster" aria-label="Lesson controls">
+        <img class="wb-avatar" src="images/tutor-boy.webp" alt="">
+      </button>
+      <div class="wb-cluster" id="wbControlCluster">
+        <button class="wb-avatar-btn" id="wbAvatarBtn" type="button" data-i18n-aria="chat.wbTutorSwitch" aria-label="Switch tutor">
+          <img class="wb-avatar" id="wbAvatar" src="images/tutor-boy.webp" alt="">
+          <svg class="wb-switch-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true"><path d="M4 8h15m0 0-4-4m4 4-4 4M20 16H5m0 0 4-4m-4 4 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="wb-btn wb-chat-toggle" id="wbChat" type="button" data-i18n-aria="chat.wbChatTgl" aria-label="Back to chat">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H9l-4 3.5a.6.6 0 0 1-1-.45V6.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="wb-btn" id="wbPause" type="button" data-i18n-aria="chat.wbPause" aria-label="Pause">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none"><path d="M9 5.5v13M15 5.5v13" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </button>
+        <div class="wb-volume-wrap">
+          <div class="wb-audio-meter" id="wbAudioMeter" data-state="idle">
+      <div class="wb-audio-meta">
+        <span class="wb-audio-sr" id="wbAudioLabel">Narration progress</span>
+        <span id="wbAudioValue" dir="ltr" aria-hidden="true">0%</span>
+      </div>
+      <progress id="wbAudioProgress" max="100" value="0" aria-labelledby="wbAudioLabel"></progress>
+      <span class="wb-audio-sr" id="wbAudioAnnouncement" role="status"></span>
+    </div>
+          <button class="wb-btn" id="wbVolume" type="button" aria-controls="wbVolPop" aria-expanded="false" data-i18n-aria="chat.wbVolume" aria-label="Explanation volume">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none"><path d="M4 9.5v5h3.5L12 18.6V5.4L7.5 9.5H4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15.5 9.2a4.2 4.2 0 0 1 0 5.6M18 6.8a7.6 7.6 0 0 1 0 10.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+          <div class="wb-vol-pop" id="wbVolPop" hidden>
+            <label for="wbVolRange" data-i18n="chat.wbVolume">Explanation volume</label>
+            <output id="wbVolValue" for="wbVolRange" dir="ltr">80%</output>
+            <input type="range" id="wbVolRange" min="0" max="100" value="80" data-i18n-aria="chat.wbVolume" aria-label="Explanation volume">
+          </div>
+        </div>
+        <!-- One shared control for the teacher transcript, beside the speaker
+             on both layouts (the slash shows when the text is hidden). -->
+        <button class="wb-btn wb-caption-toggle is-on" id="wbCaptionToggle" type="button" aria-controls="wbCaption" aria-pressed="true" aria-label="Hide teacher text">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M7 11h6M7 14.5h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path class="wb-caption-slash" d="M4.5 3.5 19.5 20.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <!-- in-board chat (mobile): ask without leaving the whiteboard -->
+    <div class="wb-chat" id="wbChatPanel" hidden>
+      <div class="wb-chat-msgs" id="wbChatMsgs"></div>
+      <div class="wb-chat-row" id="wbChatRow">
+        <input class="wb-chat-input" id="wbChatInput" type="text" data-i18n-ph="chat.wbChatPlaceholder" placeholder="Ask about this lesson...">
+        <button class="wb-chat-send" id="wbChatSend" type="button" data-i18n-aria="chat.wbChatSend" aria-label="Send">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+    <!-- lesson composer (desktop): the floating panel becomes a docked input -->
+    <div class="wb-composer" id="wbComposer" hidden>
+      <p class="wb-send-status" id="wbSendStatus" role="status" aria-live="polite" hidden></p>
+      <p class="wb-attach-note" id="wbAttachNote" role="status" hidden></p>
+      <div class="wb-attach-chip" id="wbAttachChip" hidden>
+        <img id="wbAttachPreview" alt="" hidden>
+        <span id="wbAttachName" dir="auto"></span>
+        <button type="button" id="wbAttachRemove" aria-label="Remove attachment">×</button>
+      </div>
+      <div class="wb-composer-row" id="wbComposerRow">
+        <img class="wb-composer-avatar" id="wbComposerAvatar" src="images/tutor-boy.webp" alt="">
+        <button class="wb-btn wb-attach" id="wbAttach" type="button" aria-label="Attach a photo or text file">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true"><path d="M8 12.5l6-6a3.15 3.15 0 0 1 4.45 4.45l-8.2 8.2a4.35 4.35 0 0 1-6.15-6.15l8-8a1.9 1.9 0 0 1 2.7 2.7l-7.1 7.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <input type="file" id="wbAttachInput" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif,.txt,.md,text/plain,text/markdown" hidden>
+        <button class="wb-btn wb-mic" id="wbMic" type="button" data-i18n-aria="chat.wbMic" aria-label="Talk to Lysna">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+    </div>
+  </aside>
+
+  <!-- full view for card images -->
+  <div class="sheet-zoom" id="sheetZoom" hidden>
+    <button class="icon-btn sheet-zoom-close" id="sheetZoomClose" aria-label="Close image">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <div class="sheet-zoom-body" id="sheetZoomBody"></div>
+  </div>
+</div>
+
+<!-- study timer popover + done alert -->
+<div class="backdrop timer-backdrop" id="timerBackdrop" hidden></div>
+<div class="timer-pop" id="timerPop" data-i18n-aria="chat.timer" aria-label="Study timer" hidden>
+  <p class="timer-pop-title" data-i18n="chat.timerPick">How long do you want to study?</p>
+  <div id="timerIdle">
+    <div class="timer-ring-wrap">
+      <svg class="timer-ring" id="timerRing" viewBox="0 0 240 240" role="slider" tabindex="0"
+           data-i18n-aria="chat.timerRing" aria-label="Lesson duration in minutes"
+           aria-valuemin="1" aria-valuemax="60" aria-valuenow="25" aria-valuetext="25">
+        <defs>
+          <linearGradient id="timerArcGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#9db9ff"/>
+            <stop offset="100%" stop-color="#4c6ef5"/>
+          </linearGradient>
+        </defs>
+        <circle class="timer-ring-track" cx="120" cy="120" r="100"/>
+        <g class="timer-ticks" aria-hidden="true">
+          <line x1="120" y1="26" x2="120" y2="32"/>
+          <line x1="214" y1="120" x2="208" y2="120"/>
+          <line x1="120" y1="214" x2="120" y2="208"/>
+          <line x1="26" y1="120" x2="32" y2="120"/>
+        </g>
+        <circle class="timer-ring-progress" id="timerRingProgress" cx="120" cy="120" r="100" transform="rotate(-90 120 120)"/>
+        <g class="timer-knob" id="timerKnob" aria-hidden="true">
+          <circle r="14" class="timer-knob-outer"/>
+          <circle r="7" class="timer-knob-inner"/>
+        </g>
+      </svg>
+      <div class="timer-ring-center" aria-hidden="true">
+        <span class="timer-ring-time" id="timerRingTime" dir="ltr">25:00</span>
+        <span class="timer-ring-unit" data-i18n="chat.timerUnit">min</span>
+      </div>
+    </div>
+    <div class="timer-presets" role="group" aria-label="Quick durations">
+      <button class="timer-preset" type="button" data-min="15"><span data-i18n="chat.timerPreset15">15</span></button>
+      <button class="timer-preset" type="button" data-min="30"><span data-i18n="chat.timerPreset30">30</span></button>
+      <button class="timer-preset" type="button" data-min="45"><span data-i18n="chat.timerPreset45">45</span></button>
+      <button class="timer-preset" type="button" data-min="60"><span data-i18n="chat.timerPreset60">60</span></button>
+    </div>
+    <label class="timer-minutes">
+      <span data-i18n="chat.timerCustom">Custom minutes</span>
+      <input class="timer-minutes-input" id="timerMinutes" type="number" min="1" step="1" inputmode="numeric">
+    </label>
+    <button class="btn btn-primary timer-start-btn" id="timerStart" type="button" data-i18n="chat.timerStart">Start</button>
+  </div>
+  <div id="timerRunning" hidden>
+    <div class="timer-remaining" id="timerRemaining">25:00</div>
+    <div class="timer-actions">
+      <button class="btn btn-primary timer-pause" id="timerPause" type="button" data-i18n="chat.timerPause">Pause</button>
+      <button class="btn btn-outline timer-cancel" id="timerCancel" type="button" data-i18n="chat.timerCancel">Cancel timer</button>
+    </div>
+  </div>
+</div>
+<div class="timer-done-wrap" id="timerDoneWrap" hidden>
+  <div class="timer-done" role="alertdialog" aria-labelledby="timerDoneTitle">
+    <span class="timer-done-ic">
+      <svg viewBox="0 0 24 24" width="26" height="26" fill="none"><circle cx="12" cy="13" r="7.5" stroke="currentColor" stroke-width="1.8"/><path d="M12 9.5V13l2.5 2M9 3.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </span>
+    <h2 id="timerDoneTitle" data-i18n="chat.timerDoneTitle">Time is up!</h2>
+    <p id="timerDoneBody"></p>
+    <button class="btn btn-primary" id="timerDoneOk" type="button" data-i18n="chat.timerOk">Got it</button>
+  </div>
+</div>
+
+<!-- books tab: square subject tiles, then type the topic -->
+<aside class="books" id="books" data-i18n-aria="chat.modeBooks" aria-label="Curricula" hidden>
+  <div class="books-head">
+    <button class="icon-btn" id="booksBack" data-i18n-aria="chat.booksBack" aria-label="Back to curricula" hidden>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M19 12H5m0 0 6-6m-6 6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <h2 id="booksTitle" data-i18n="chat.modeBooks">Curricula</h2>
+    <button class="icon-btn" id="booksClose" aria-label="Close books">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <p class="books-sub" id="booksSub"></p>
+  <div class="books-body" id="booksBody"></div>
+</aside>
+
+
+<dialog class="fp-settings" id="sideSettingsView" aria-labelledby="settingsPageTitle">
+  <div class="fp-inner">
+    <header><div class="top"><button class="back" type="button" id="settingsBack" data-i18n-aria="chat.backToMenu" aria-label="Back to menu" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span data-i18n="chat.settingsMenu">Menu</span></button><span class="brand" dir="ltr">Lysna<i></i></span></div>
+      <h1 id="settingsPageTitle" class="title" data-i18n="chat.settings">Settings</h1><p class="intro" data-i18n="chat.settingsIntro">Make Lysna your own</p></header>
+    <section class="hero" aria-labelledby="appearance"><div class="sky"><div><h2 id="appearance" data-i18n="chat.appearance">Appearance</h2><p><span data-i18n="chat.settingsCurrent">Current mode:</span> <span id="settingsThemeValue">Day</span></p></div><div class="art" id="settingsArtDay" aria-hidden="true"><svg viewBox="0 0 146 130"><circle cx="82" cy="64" r="45" stroke-dasharray="2 5"/><circle cx="82" cy="64" r="36"/><circle cx="82" cy="64" r="23" fill="#ffdb8d" stroke="#e4aa48"/><path d="M82 13v13m0 76v13M31 64h13m76 0h13M46 28l9 9m54 54 9 9M118 28l-9 9m-54 54-9 9" stroke="#b8a379"/><path d="M0 116q24-32 47-12 12-22 34-7 15-17 33 1 20-12 32-3v35H0Z" fill="#eff5ff" stroke="#f5f8ff"/><path d="m25 41 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z" fill="#fff" stroke="none"/></svg></div><div class="art" id="settingsArtNight" aria-hidden="true" hidden><svg viewBox="0 0 146 130"><circle cx="82" cy="64" r="45" stroke-dasharray="2 5"/><circle cx="82" cy="64" r="36"/><path d="M103 74a24 24 0 1 1-24-32 21 21 0 0 0 24 32Z" fill="#c7ccff" stroke="#e4e5ff"/><path d="m107 40 2 6 6 2-6 2-2 6-2-6-6-2 6-2Z" fill="#e5e6ff" stroke="none"/><path d="m25 41 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#adbaff" stroke="none"/><circle cx="127" cy="72" r="2" fill="#b8c6ff" stroke="none"/><circle cx="47" cy="25" r="2" fill="#b8c6ff" stroke="none"/><path d="M0 116q24-32 47-12 12-22 34-7 15-17 33 1 20-12 32-3v35H0Z" fill="#303a70" stroke="#465288"/></svg></div></div>
+      <div class="fp-mode"><div><strong data-i18n="chat.settingsNightMode">Night mode</strong><small id="settingsThemeHint">Turn it on to use the dark appearance</small></div><button type="button" class="switch" id="settingsThemeToggle" role="switch" aria-checked="false" data-i18n-aria="chat.settingsNightMode" aria-label="Night mode"></button></div></section>
+    <section class="group"><h2 class="label" data-i18n="chat.settingsPreferences">Chat preferences</h2>
+      <div class="pref"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 0 0 18m0-18a15 15 0 0 1 0 18"/></svg><strong data-i18n="chat.setLang">Language</strong><div class="lang-select value" id="settingsLang"><button type="button" class="lang-select-btn" aria-haspopup="listbox" aria-expanded="false" data-i18n-aria="chat.setLang" aria-label="Language"><span id="settingsLanguageValue">English</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><div class="lang-menu" role="listbox" hidden>
+                <a class="lang-option" role="option" href="?lang=en" data-lang="en">English</a>
+                <a class="lang-option" role="option" href="?lang=ar" data-lang="ar">العربية</a>
+                <a class="lang-option" role="option" href="?lang=de" data-lang="de">Deutsch</a>
+              </div></div></div>
+      <button type="button" class="pref" id="voiceRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg><strong data-i18n="chat.setVoice">Tutor voice</strong><span class="value"> <span id="voiceValue" data-i18n="chat.voiceDefault">Natural</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></span></button></section>
+    <section class="group"><h2 class="label" data-i18n="chat.yourAccount">Your account</h2>
+      <button class="set-account account" type="button"><span class="avatar">L</span><span class="details"><strong id="settingsAccountName" data-i18n="chat.settingsProfile">Profile</strong><small id="settingsAccountEmail" dir="ltr"></small></span><span class="badge" data-i18n="chat.plan">Early access</span></button>
+      <button class="logout" type="button" id="signOutBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4h-2M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M8 8l-4 4 4 4m-4-4h11"/></svg><span data-i18n="chat.signOut">Sign out</span></button></section>
+    <footer><button class="done" type="button" id="settingsDone" data-i18n="chat.done">Done</button></footer>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+/* Keep the approved wordmark readable in both themes: the light variant
+   is the same logo, swapped only when the night theme is active. */
+(function () {
+  function applyWordmark() {
+    var night = document.documentElement.getAttribute('data-theme') === 'night';
+    document.querySelectorAll('img[src*="lysna-wordmark"]').forEach(function (img) {
+      img.src = night ? 'images/lysna-wordmark-light.png' : 'images/lysna-wordmark.png';
+    });
+  }
+  document.addEventListener('DOMContentLoaded', applyWordmark);
+  new MutationObserver(applyWordmark).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  });
+})();
+</script>
+<script src="js/i18n-settings-v2.js"></script>
+<script src="js/api-client-v2.js"></script>
+<script src="js/lessons.js"></script>
+<script src="js/whiteboard-ink-v1.js"></script>
+<script src="js/tts-gemini-v1.js"></script>
+<script src="js/chat-settings-board-v7.js"></script>
+<script src="js/chat-subscription-v1.js"></script>
+<script src="js/whiteboard-hover-v3.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+name = "ai-teacher-frontend"
+main = "src/worker.ts"
+compatibility_date = "2026-12-04"
+workers_dev = true
+
+[observability]
+enabled = true
+
+# Static HTML/CSS/JS/images/fonts — served via env.ASSETS
+[assets]
+directory = "./site"
+binding = "ASSETS"
+# Ensure API, webhooks, and auth-gated pages hit this Worker before static assets
+run_worker_first = ["/api/*", "/webhook/*", "/chat", "/chat.html"]
+
+# Prefer same-account service binding when both Workers are deployed.
+# Falls back to BACKEND_API_URL if the binding is unavailable locally.
+[[services]]
+binding = "BACKEND"
+service = "ai-teacher-backend"
+
+[vars]
+FRONTEND_ENV = "production"
+BACKEND_API_URL = "https://ai-teacher-backend.ahmedsafaa5599.workers.dev"
+
+# Secrets (set via `npx wrangler secret put <NAME>`):
+#   BACKEND_API_KEY  — optional; forwarded as x-api-key to the backend
+#   WEBHOOK_SECRET   — HMAC secret for POST /webhook/backend

@@ -1,0 +1,99 @@
+/* Only the lesson paper and its moving content, not the site controls. */
+@font-face{font-family:Lysna Board Naskh;src:url('../fonts/NotoNaskhArabic-Regular.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:Lysna Board Naskh;src:url('../fonts/NotoNaskhArabic-Bold.ttf') format('truetype');font-weight:700;font-display:swap}
+:is(#sheet,.wb-export,.sheet-zoom) {
+  --ink-navy:#28273d; --ink-blue:#275bac; --ink-green:#186c55; --ink-plum:#7342a0;
+  --ink-gold:#9c641b; --ink-marker:#ffdc54; --ink-lavender:#f3effa;
+  --ink-font:'Patrick Hand','Lysna Board Naskh','Lysna Lesson Arabic',sans-serif;
+}
+html[dir='rtl'] :is(#sheet,.wb-export,.sheet-zoom){--ink-font:'Lysna Board Naskh','Patrick Hand','Lysna Lesson Arabic',sans-serif}
+#sheet .wb-main,.wb-export .wb-main{width:min(100%,710px);margin-inline:auto;justify-self:center;gap:10px}
+#sheet .wb-lesson-head,.wb-export .wb-lesson-head{align-items:center;min-width:0;margin:0}
+#sheet .wb-lesson-title,.wb-export .wb-lesson-title{
+  font-family:var(--ink-font);font-weight:700;text-align:center;font-size:clamp(2.1rem,4.1vw,3.25rem);color:var(--ink-navy);
+  line-height:1.26!important;text-wrap:balance;
+}
+#sheet .wb-lesson-title::after,.wb-export .wb-lesson-title::after{
+  width:min(62%,164px);height:4px;margin:0 auto 2px;background:#9d7ebb;opacity:.78;
+  clip-path:polygon(0 52%,20% 27%,57% 10%,82% 21%,100% 53%,83% 68%,44% 72%,8% 96%);
+}
+#sheet .sheet-card-body,.wb-export .sheet-card-body{text-align:center;min-width:0}
+#sheet .sheet-q,.wb-export .sheet-q{color:#67718a;text-wrap:pretty}
+#sheet .wb-lesson-content,.wb-export .wb-lesson-content{display:block;min-width:0;margin-top:8px}
+#sheet .sheet-steps,.wb-export .sheet-steps{display:flex;flex-direction:column;align-items:center;gap:clamp(17px,3vw,27px);min-width:0}
+#sheet .sheet-body{min-height:0;margin-bottom:var(--ink-dock-space,112px);scrollbar-width:thin;scrollbar-color:transparent transparent}
+#sheet .sheet-body:hover,
+#sheet .sheet-body:focus-visible,
+#sheet .sheet-body.is-scrolling,
+#sheet .sheet-body.is-dragging{scrollbar-color:rgba(86,78,140,.42) transparent}
+#sheet .sheet-body::-webkit-scrollbar{width:8px;height:8px}
+#sheet .sheet-body::-webkit-scrollbar-track{background:transparent}
+#sheet .sheet-body::-webkit-scrollbar-thumb{background:transparent;border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+#sheet .sheet-body:hover::-webkit-scrollbar-thumb,
+#sheet .sheet-body:focus-visible::-webkit-scrollbar-thumb,
+#sheet .sheet-body.is-scrolling::-webkit-scrollbar-thumb,
+#sheet .sheet-body.is-dragging::-webkit-scrollbar-thumb{background:rgba(86,78,140,.38)}
+#sheet .sheet-canvas{padding-bottom:clamp(155px,28dvh,255px)}
+@media(max-width:899px){
+  #sheet .sheet-body{width:100%;margin-top:calc(63px + env(safe-area-inset-top,0px));margin-inline:0}
+  #sheet .sheet-canvas{padding-inline:clamp(22px,7.2vw,58px);padding-top:clamp(29px,5vw,54px)}
+  #sheet .wb-lesson-title{font-size:clamp(2rem,8.7vw,3.1rem)}
+}
+.ink-scene,.ink-focus{width:min(100%,540px);min-width:0;margin-inline:auto}
+.ink-scene-diagram{max-width:460px}
+.ink-scene-table{max-width:475px}
+.ink-scene-formula{max-width:405px}
+.ink-copy,.ink-heading,.ink-equation-copy,.ink-table,.ink-label {
+  font-family:var(--ink-font, 'Lysna Board Naskh',sans-serif);
+  color:var(--ink-navy);text-align:center;
+}
+.ink-heading,.ink-copy,.ink-equation-copy{margin:0;text-wrap:pretty;overflow-wrap:anywhere}
+.ink-heading{font-size:clamp(1.5rem,5.6vw,2.14rem);font-weight:700;line-height:1.24;margin-block:0 7px}
+.ink-copy{font-size:clamp(1.35rem,5.8vw,1.85rem);font-weight:400;line-height:1.41;white-space:pre-line;max-width:58ch;margin-inline:auto}
+.ink-diagram{margin:0;display:grid;justify-items:center}
+.ink-figure-svg{display:block;width:100%;max-height:none;overflow:visible}
+.ink-diagram-clock .ink-figure-svg{width:min(100%,348px)}
+.ink-diagram-flow .ink-figure-svg{max-width:355px}
+.ink-connector{display:block;width:31px;height:31px;margin:-7px auto 7px}
+.ink-stroke{fill:none;stroke:var(--ink-line,var(--ink-navy));stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1.002;stroke-dashoffset:calc(1 - var(--ink-p,1));opacity:clamp(0, calc(var(--ink-p,1) * 180), 1)}
+.ink-wash{fill:var(--ink-line);fill-opacity:.105;stroke:none}
+.ink-label{fill:var(--ink-line,var(--ink-navy));font-weight:700}
+.ink-label-ar{font-family:'Lysna Board Naskh',sans-serif}
+.ink-blue{--ink-line:var(--ink-blue)} .ink-green{--ink-line:var(--ink-green)} .ink-plum{--ink-line:var(--ink-plum)} .ink-gold{--ink-line:var(--ink-gold)} .ink-marker{--ink-line:var(--ink-marker);stroke-opacity:.56}
+[data-ink='fill']{opacity:var(--ink-p,1)}
+[data-ink='write']{opacity:clamp(0,calc(var(--ink-p,1)*120),1);clip-path:inset(-5px calc((1 - var(--ink-p,1)) * 100%) -5px -8px)}
+html[dir='rtl'] [data-ink='write']{clip-path:inset(-5px -8px -5px calc((1 - var(--ink-p,1)) * 100%))}
+.ink-table-scroll{min-width:0;max-width:100%}
+.ink-table-groups{display:grid;gap:16px}
+.ink-table-board{position:relative;isolation:isolate;padding-inline:3px;margin-bottom:6px}
+.ink-table-sides{position:absolute;pointer-events:none;width:100%;height:100%;inset:0;z-index:1}
+.ink-table{width:100%;border-collapse:collapse;table-layout:fixed;background:transparent;font-size:clamp(1.15rem,4.9vw,1.56rem);line-height:1.25}
+.ink-table caption{padding-bottom:4px}
+.ink-table :is(th,td){border:0;padding:8px 5px 5px;vertical-align:middle;overflow-wrap:anywhere}
+.ink-table .ink-col-labels th{background:transparent;color:var(--ink-plum);font-weight:700}
+.ink-table .ink-value-row td{color:var(--ink-green)}
+.ink-table .ink-value-row td:first-child{color:var(--ink-navy)}
+.ink-cell-copy{display:inline-block;max-width:100%}
+.ink-rule-row td{height:6px;padding:0;position:relative}
+.ink-table-rule{position:absolute;inset:0 -2px;width:calc(100% + 4px);height:6px;pointer-events:none}
+.ink-equation{margin:auto;width:fit-content;max-width:100%;min-width:min(68%,230px);position:relative;isolation:isolate;padding:3px 12px 13px}
+.ink-equation-copy{font-size:clamp(1.44rem,6.15vw,1.94rem);line-height:1.35;color:var(--ink-green);font-weight:700;white-space:pre-line;unicode-bidi:plaintext}
+.ink-math{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin-inline:.16em;line-height:1.04;font-size:.92em}
+.ink-math-num{padding:0 .2em}
+.ink-math-den{padding:0 .2em;border-top:2px solid currentColor}
+.ink-math-sqrt{display:inline-flex;align-items:flex-start;vertical-align:middle;white-space:nowrap;margin-inline:.08em}
+.ink-math-radical{width:.5em;height:1.08em;flex:none;overflow:visible;margin-top:-.02em}
+.ink-math-radicand{border-top:2px solid currentColor;padding:0 .18em 0 .05em}
+.ink-equation-copy sup,.ink-equation-copy sub{font-size:.6em;line-height:0}
+.ink-math-line{display:block}
+.ink-math-line+.ink-math-line{margin-top:.4em}
+.ink-copy .ink-dir-run,.ink-equation-copy .ink-math-line{unicode-bidi:isolate}
+.ink-math-overline{text-decoration-line:overline;text-decoration-thickness:2px}
+.ink-math-underline{text-decoration-line:underline;text-decoration-thickness:2px}
+.ink-formula-mark{z-index:-1;position:absolute;inset:3px 0 0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.ink-followup-note{text-align:center;font-family:var(--ink-font);color:var(--ink-plum);font-size:clamp(1.3rem,5.5vw,1.8rem);line-height:1.3;margin:18px 0 0;overflow-wrap:anywhere}
+.wb-export [data-ink]{--ink-p:1!important}
+.ink-scene:has(.ink-diagram-clock){max-width:345px}
+.ink-followup-note{border-top:1px dashed #bfa7d8;padding-top:13px}
+.ink-followup-note .ink-copy{font-size:clamp(1.2rem,5.2vw,1.5rem);color:var(--ink-plum)}
+.ink-scene-question .sheet-tile{margin:9px auto 0;display:block;max-width:min(72%,265px)}

@@ -1,0 +1,140 @@
+/* ==========================================================================
+   LYSNA chat-subscription-v1.css
+   Sidebar subscription card + in-sidebar plans panel (UI preview).
+   Loaded after chat-settings-lessons-v1.css on chat.html.
+   ========================================================================== */
+
+/* ---------- sidebar subscription card ---------- */
+.sub-card {
+  display: block; width: 100%; text-align: start;
+  padding: 1.5px; border: 0; border-radius: 17px; cursor: pointer;
+  background: linear-gradient(120deg, #8f9bed, #b78ff0 45%, #6fc7c2);
+  box-shadow: 0 6px 18px rgba(124, 134, 232, .28);
+  font: inherit; color: inherit;
+}
+.sub-card:hover { box-shadow: 0 8px 22px rgba(124, 134, 232, .38); }
+.sub-in {
+  display: block; border-radius: 15.5px; padding: 11px 12px 12px;
+  background: linear-gradient(180deg, #fdfdff 0%, #f5f6ff 100%);
+}
+.sub-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.sub-orb { width: 46px; height: 46px; flex: none; border-radius: 50%; }
+.sub-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sub-meta small { font-size: .68rem; font-weight: 700; color: var(--ink-faint); }
+.sub-meta strong { font-size: .92rem; font-weight: 800; color: var(--ink); }
+.sub-pill {
+  flex: none; font-size: .66rem; font-weight: 800; color: #5a5fd0;
+  background: #eceeff; padding: 4px 11px; border-radius: 999px;
+}
+.sub-go {
+  display: flex; align-items: center; justify-content: space-between;
+  background: #23263e; color: #fff; font-size: .84rem; font-weight: 800;
+  padding: 10px 13px; border-radius: 11px;
+}
+.sub-go svg { flex: none; opacity: .85; }
+html[dir="ltr"] .sub-go svg { transform: scaleX(-1); }
+
+/* ---------- plans panel (opens inside the same sidebar) ---------- */
+.side-plans-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.side-plans-view[hidden] { display: none; }
+.plans-top { justify-content: flex-start; gap: 10px; padding-bottom: 12px; }
+.plans-title { font-size: 1.02rem; font-weight: 800; color: var(--ink); }
+.plans-back-ic { display: inline-flex; }
+html[dir="ltr"] .plans-back-ic svg { transform: scaleX(-1); }
+.plans-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; padding-bottom: 6px; }
+
+.plans-current {
+  display: flex; align-items: center; gap: 9px;
+  background: #f6f7fb; border: 1px solid var(--line); border-radius: 14px;
+  padding: 11px 13px; margin-bottom: 16px;
+}
+.plans-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa0b8; flex: none; }
+.plans-curname { flex: 1; font-size: .88rem; font-weight: 800; color: var(--ink); }
+.plans-curbadge {
+  font-size: .64rem; font-weight: 800; color: #6b6f8a;
+  background: #e9ebf4; padding: 4px 10px; border-radius: 999px;
+}
+.plans-label { font-size: .78rem; font-weight: 750; color: var(--ink-faint); padding: 0 4px 10px; }
+
+.plan-card { border-radius: 16px; padding: 14px; margin-bottom: 12px; position: relative; }
+.plan-plus { background: linear-gradient(135deg, #eef4ff 0%, #f4f0ff 100%); border: 1.5px solid #dbe2f8; }
+.plan-pro {
+  background: linear-gradient(135deg, #7c86e8 0%, #9a7ff0 55%, #6fc7c2 130%);
+  box-shadow: 0 10px 24px rgba(124, 134, 232, .35);
+}
+.plan-ultra { background: #f6f7fb; border: 1.5px dashed #d6d9e6; margin-bottom: 4px; }
+
+.plan-head { display: flex; align-items: center; gap: 11px; margin-bottom: 12px; }
+.plan-ic {
+  width: 40px; height: 40px; border-radius: 13px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.plan-plus .plan-ic { background: #ffffff; box-shadow: 0 3px 9px rgba(90, 100, 180, .15); }
+.plan-pro .plan-ic { background: rgba(255, 255, 255, .22); }
+.plan-ultra .plan-ic { background: #e9ebf4; }
+.plan-nm { display: flex; flex-direction: column; }
+.plan-nm strong { font-size: 1.02rem; font-weight: 800; color: #23263e; }
+.plan-nm small { font-size: .72rem; font-weight: 700; color: #6b6f8a; }
+.plan-pro .plan-nm strong { color: #ffffff; }
+.plan-pro .plan-nm small { color: rgba(255, 255, 255, .85); }
+.plan-ultra .plan-nm strong { color: #7a7e96; }
+.plan-ultra .plan-nm small { color: #9aa0b8; }
+
+.plan-price { display: flex; align-items: baseline; gap: 7px; margin-bottom: 12px; }
+.plan-price b { font-size: 1.65rem; font-weight: 900; letter-spacing: -.5px; color: #23263e; }
+.plan-price small { font-size: .74rem; font-weight: 700; color: #8b90a8; }
+.plan-pro .plan-price b { color: #ffffff; }
+.plan-pro .plan-price small { color: rgba(255, 255, 255, .8); }
+
+.plan-btn {
+  display: block; width: 100%; text-align: center; cursor: pointer;
+  font: inherit; font-size: .88rem; font-weight: 800;
+  padding: 11px; border: 0; border-radius: 11px;
+}
+.plan-btn-dark { background: #23263e; color: #ffffff; }
+.plan-btn-dark:hover { background: #2e3252; }
+.plan-pro .plan-btn { background: #ffffff; color: #5a5fd0; }
+.plan-pro .plan-btn:hover { background: #f2f3ff; }
+.plan-btn[disabled] { cursor: default; }
+.plan-ultra .plan-btn[disabled] { background: #e9ebf4; color: #8b90a8; }
+
+.plan-soon {
+  position: absolute; top: -9px; inset-inline-end: 14px;
+  font-size: .64rem; font-weight: 800; color: #6b6f8a;
+  background: #e9ebf4; padding: 4px 12px; border-radius: 999px;
+}
+
+/* ---------- preview toast (payments not wired) ---------- */
+.sub-toast {
+  position: fixed; bottom: 26px; inset-inline-start: 50%; transform: translateX(-50%);
+  background: #23263e; color: #fff; font-size: .82rem; font-weight: 700;
+  padding: 11px 18px; border-radius: 13px; z-index: 200;
+  box-shadow: 0 10px 28px rgba(20, 22, 50, .35);
+  max-width: min(86vw, 340px); text-align: center;
+}
+html[dir="rtl"] .sub-toast { transform: translateX(50%); }
+
+/* ---------- night theme ---------- */
+html[data-theme="night"] .sub-card { box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+html[data-theme="night"] .sub-in { background: linear-gradient(180deg, #1d1e24 0%, #1a1c28 100%); }
+html[data-theme="night"] .sub-meta strong { color: #eceef8; }
+html[data-theme="night"] .sub-pill { background: rgba(124, 134, 232, .18); color: #aab1f0; }
+html[data-theme="night"] .sub-go { background: #c2c0fc; color: #1a1c36; }
+html[data-theme="night"] .plans-title { color: #eceef8; }
+html[data-theme="night"] .plans-current { background: #1d1f27; border-color: rgba(255, 255, 255, .08); }
+html[data-theme="night"] .plans-curname { color: #eceef8; }
+html[data-theme="night"] .plans-curbadge { background: rgba(255, 255, 255, .08); color: #aab1f0; }
+html[data-theme="night"] .plan-plus { background: linear-gradient(135deg, #20263c 0%, #262238 100%); border-color: #333a58; }
+html[data-theme="night"] .plan-plus .plan-nm strong, html[data-theme="night"] .plan-plus .plan-price b { color: #eceef8; }
+html[data-theme="night"] .plan-plus .plan-ic { background: rgba(255, 255, 255, .08); box-shadow: none; }
+html[data-theme="night"] .plan-ultra { background: #1d1f27; border-color: #333a58; }
+html[data-theme="night"] .plan-ultra .plan-ic { background: rgba(255, 255, 255, .07); }
+html[data-theme="night"] .plan-ultra .plan-btn[disabled], html[data-theme="night"] .plan-soon { background: rgba(255, 255, 255, .08); color: #8f94ac; }
+html[data-theme="night"] .plan-btn-dark { background: #eceeff; color: #23263e; }
+
+.plans-note {
+  display: flex; align-items: center; gap: 7px;
+  font-size: .72rem; font-weight: 700; color: var(--ink-faint);
+  padding: 10px 6px 2px;
+}
+.plans-note svg { flex: none; color: #8b90a8; }

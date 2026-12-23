@@ -1,0 +1,17 @@
+# dependencies
+node_modules/
+
+# wrangler build/state cache
+.wrangler/
+
+# local secrets
+.dev.vars
+.env
+.env.*
+
+# build output
+dist/
+
+# misc
+.DS_Store
+*.log

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" role="presentation">
+  <defs>
+    <linearGradient id="cs-f1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9d6cf"/>
+      <stop offset="1" stop-color="#7d7a73"/>
+    </linearGradient>
+    <linearGradient id="cs-f2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a4844"/>
+      <stop offset="1" stop-color="#121110"/>
+    </linearGradient>
+    <radialGradient id="cs-orb" cx="34%" cy="28%" r="80%">
+      <stop offset="0" stop-color="#fbfaf6"/>
+      <stop offset=".28" stop-color="#cfccc4"/>
+      <stop offset=".62" stop-color="#6f6c66"/>
+      <stop offset=".88" stop-color="#2a2926"/>
+      <stop offset="1" stop-color="#121110"/>
+    </radialGradient>
+    <radialGradient id="cs-orb-big" cx="38%" cy="30%" r="82%">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".22" stop-color="#d8d5cc"/>
+      <stop offset=".55" stop-color="#807d76"/>
+      <stop offset=".85" stop-color="#33322e"/>
+      <stop offset="1" stop-color="#0d0c0b"/>
+    </radialGradient>
+    <linearGradient id="cs-f4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5c5953"/>
+      <stop offset="1" stop-color="#1b1a18"/>
+    </linearGradient>
+    <filter id="cs-grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <filter id="cs-soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+
+  <rect width="640" height="640" fill="#f4f2ec"/>
+  <rect x="16" y="16" width="608" height="608" fill="#0f0f0e"/>
+
+  <!-- frame 1: portrait -->
+  <g>
+    <rect x="24" y="24" width="289" height="289" fill="url(#cs-f1)"/>
+    <circle cx="168" cy="128" r="58" fill="#2a2825"/>
+    <path d="M78 313 Q 84 208 168 200 Q 252 208 258 313 Z" fill="#3a3833"/>
+    <path d="M118 128 Q 122 84 168 82 Q 214 84 218 128 Q 210 172 168 174 Q 126 172 118 128 Z" fill="#8f8b83"/>
+    <path d="M118 128 Q 122 84 168 82 Q 214 84 218 128 Q 196 112 168 112 Q 140 112 118 128 Z" fill="#33312d"/>
+    <path d="M138 126 q 10 -6 20 0 M178 126 q 10 -6 20 0" stroke="#2a2825" stroke-width="3" fill="none"/>
+    <path d="M160 150 q 8 6 16 0" stroke="#4a4741" stroke-width="3" fill="none"/>
+    <rect x="24" y="24" width="289" height="289" filter="url(#cs-grain)" opacity=".22"/>
+    <text x="34" y="302" font-family="'Courier New',monospace" font-size="12" fill="#cfccc4" opacity=".8">12A</text>
+  </g>
+
+  <!-- frame 2: orb on a table -->
+  <g>
+    <rect x="327" y="24" width="289" height="289" fill="url(#cs-f2)"/>
+    <rect x="327" y="200" width="289" height="113" fill="#232220"/>
+    <circle cx="471" cy="164" r="82" fill="url(#cs-orb)"/>
+    <ellipse cx="442" cy="132" rx="24" ry="14" fill="#fff" opacity=".8" transform="rotate(-24 442 132)"/>
+    <path d="M414 196 q 56 22 112 -4" stroke="#0d0c0b" stroke-width="10" fill="none" opacity=".55"/>
+    <ellipse cx="471" cy="252" rx="86" ry="12" fill="#000" opacity=".5" filter="url(#cs-soft)"/>
+    <rect x="327" y="24" width="289" height="289" filter="url(#cs-grain)" opacity=".2"/>
+    <text x="337" y="302" font-family="'Courier New',monospace" font-size="12" fill="#cfccc4" opacity=".8">13</text>
+  </g>
+
+  <!-- frame 3: orb close-up -->
+  <g>
+    <rect x="24" y="327" width="289" height="289" fill="#1a1917"/>
+    <circle cx="168" cy="478" r="126" fill="url(#cs-orb-big)"/>
+    <path d="M60 470 q 108 -46 216 6" stroke="#fff" stroke-opacity=".28" stroke-width="14" fill="none"/>
+    <path d="M74 520 q 96 34 190 -8" stroke="#000" stroke-opacity=".4" stroke-width="18" fill="none"/>
+    <ellipse cx="126" cy="414" rx="30" ry="16" fill="#fff" opacity=".85" transform="rotate(-28 126 414)"/>
+    <rect x="24" y="327" width="289" height="289" filter="url(#cs-grain)" opacity=".2"/>
+    <text x="34" y="606" font-family="'Courier New',monospace" font-size="12" fill="#cfccc4" opacity=".8">14</text>
+  </g>
+
+  <!-- frame 4: person behind the orb -->
+  <g>
+    <rect x="327" y="327" width="289" height="289" fill="url(#cs-f4)"/>
+    <circle cx="446" cy="430" r="62" fill="#232220"/>
+    <path d="M368 616 Q 372 494 446 486 Q 520 494 524 616 Z" fill="#111110"/>
+    <circle cx="414" cy="514" r="58" fill="url(#cs-orb)"/>
+    <ellipse cx="394" cy="490" rx="17" ry="10" fill="#fff" opacity=".8" transform="rotate(-24 394 490)"/>
+    <ellipse cx="414" cy="574" rx="62" ry="9" fill="#000" opacity=".5" filter="url(#cs-soft)"/>
+    <rect x="327" y="327" width="289" height="289" filter="url(#cs-grain)" opacity=".2"/>
+    <text x="337" y="606" font-family="'Courier New',monospace" font-size="12" fill="#cfccc4" opacity=".8">15</text>
+  </g>
+
+  <!-- sheet margin marks -->
+  <g font-family="'Courier New',monospace" font-size="11" fill="#8f8b83">
+    <text x="24" y="632">CONTACT · 400 ISO</text>
+    <text x="616" y="632" text-anchor="end">12-15</text>
+  </g>
+</svg>

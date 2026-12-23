@@ -1,0 +1,2225 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import type { Context } from 'hono';
+import type { Env, TutorResponsePayload } from './types';
+import {
+  accessForAccount,
+  ensureSyntheticAccount,
+  getAccountByEmail,
+  getAccountById,
+  lockCurriculumSelection,
+  publicProfile,
+  type AccountRecord,
+} from './services/accounts';
+import { destroySession, issueSessionCookie, readSession, clearSessionCookie } from './services/sessionAuth';
+import {
+  DUMMY_PASSWORD_HASH,
+  hashPassword,
+  needsPasswordRehash,
+  verifyPassword,
+} from './services/passwords';
+import {
+  canReadSubjectPath,
+  filterCurriculumTree,
+} from './services/curriculumAccess';
+import {
+  isTestAuthEnabled,
+  issueTestSessionCookie,
+  readTestSession,
+} from './services/testAuth';
+import {
+  buildImageApiUrl,
+  buildPdfApiUrl,
+  auditSubjectBundle,
+  getCurriculumTree,
+  getPromptFilesIndex,
+  imageR2KeyForLesson,
+  loadSubjectBundle,
+  r2KeyBelongsToLock,
+  resolveSubjectEntry,
+  retrieveRelevantLessons,
+  toMatchedSources,
+} from './services/curriculum';
+import {
+  addMessage,
+  checkDbHealth,
+  consumeEmailVerification,
+  createEmailVerification,
+  deleteSessionById,
+  ensureSchema,
+  ensureSession,
+  getRecentMessages,
+  getSessionWithMessages,
+  getStudentByEmail,
+  getStudentProgressSummary,
+  getStudentUsageSummary,
+  listSessions,
+  logAiUsage,
+  recordLessonProgress,
+  recordPracticeAttempt,
+  updateAccountPasswordHash,
+  updateSessionTitle,
+  upsertCurriculumBook,
+  upsertStudent,
+  verifyDbBinding,
+} from './services/db';
+import { callGeminiCached, purgeAccountArchive } from './services/aiCache';
+import { callGeminiTts, routeModelsForQuestion } from './services/gemini';
+import { getOrGenerateIllustration } from './services/illustration';
+import {
+  buildOptimizedTutorPrompt,
+  buildPracticePrompt,
+  hasStrongCurriculumCoverage,
+  normalizeTutorMode,
+  parsePracticeModelOutput,
+  parseTutorModelOutput,
+  sanitizePracticeCheck,
+  type PupilSnapshot,
+} from './services/promptOptimizer';
+import {
+  clientWantsStream,
+  createSseResponse,
+  extractPartialJsonString,
+  type SseSend,
+} from './services/sse';
+import {
+  VECTORIZE_MIN_SCORE,
+  indexCurriculumFromR2,
+  queryCurriculumVectors,
+  rollbackIndexedFile,
+} from './services/vectorize';
+import { emitFrontendWebhook } from './services/webhook';
+import {
+  LOGIN_ACCOUNT_POLICY,
+  LOGIN_IP_POLICY,
+  SIGNUP_IP_POLICY,
+  clearFailures,
+  reconcileAiTokens,
+  reserveAiQuota,
+  registerAttempt,
+  throttleState,
+} from './services/rateLimit';
+import { inferSubjectCategory, normalizeText, expandStudentQuery } from './utils/arabic';
+import { buildRerankedEvidence, evidenceConfidence } from './services/hybrid';
+
+const app = new Hono<{ Bindings: Env }>();
+
+const CORS_ALLOWED_ORIGINS = [
+  'https://ai-teacher-frontend.ahmedsafaa5599.workers.dev',
+  'http://localhost:8787',
+  'http://127.0.0.1:8787',
+  'http://localhost:8788',
+  'http://127.0.0.1:8788',
+];
+
+app.use(
+  '*',
+  cors({
+    origin: (origin) => {
+      if (!origin) return CORS_ALLOWED_ORIGINS[0];
+      if (CORS_ALLOWED_ORIGINS.includes(origin)) return origin;
+      if (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) return origin;
+      /* Unknown origin: no CORS headers at all (browser blocks it). */
+      return undefined;
+    },
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Request-Id'],
+    credentials: true,
+    maxAge: 86400,
+  }),
+);
+
+/** Paths that stay public (no lysna_session required). */
+const PUBLIC_API_PATHS = new Set([
+  '/api/health',
+  '/api/signup',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/auth/verify-email',
+]);
+
+const ADMIN_REINDEX_PATH = '/api/admin/vectorize/reindex';
+const ADMIN_ROLLBACK_PATH = '/api/admin/vectorize/rollback';
+const ADMIN_PATHS = new Set([ADMIN_REINDEX_PATH, ADMIN_ROLLBACK_PATH]);
+
+/** Admin operations require the server-side API key, never a student session. */
+function hasAdminApiKey(c: Context<{ Bindings: Env }>): boolean {
+  const configured = (c.env.BACKEND_API_KEY || '').trim();
+  const provided = c.req.header('x-api-key') || '';
+  return Boolean(configured) && provided === configured;
+}
+
+function clientIp(c: Context<{ Bindings: Env }>): string {
+  /* cf-connecting-ip is set by Cloudflare and cannot be spoofed by the client;
+     x-real-ip is only a fallback for local/dev or a trusted proxy. */
+  const cfIp = c.req.header('cf-connecting-ip');
+  if (cfIp) return cfIp;
+  const realIp = c.req.header('x-real-ip');
+  if (realIp && /^[0-9a-fA-F:.]{2,45}$/.test(realIp)) return realIp;
+  return 'unknown';
+}
+
+function tooManyAttempts(
+  c: Context<{ Bindings: Env }>,
+  state: { retryAfterSeconds: number },
+): Response {
+  const retry = Math.max(1, state.retryAfterSeconds);
+  return c.json(
+    {
+      ok: false,
+      retryAfter: true,
+      error: 'Too many attempts. Please try again later.',
+      retryAfterSeconds: retry,
+    },
+    429,
+    { 'retry-after': String(retry) },
+  );
+}
+
+// Optional shared secret check when BACKEND_API_KEY is configured
+app.use('/api/*', async (c, next) => {
+  const configuredKey = (c.env.BACKEND_API_KEY || '').trim();
+  if (!configuredKey) return next();
+  const path = c.req.path;
+  if (path === '/api/health') {
+    return next();
+  }
+  const provided = c.req.header('x-api-key') || '';
+  if (provided !== configuredKey) {
+    return c.json({ ok: false, error: 'Unauthorized API request.' }, 401);
+  }
+  return next();
+});
+
+/** Session auth for every /api/* route except signup/login/logout/health. */
+app.use('/api/*', async (c, next) => {
+  const path = c.req.path;
+  if (PUBLIC_API_PATHS.has(path)) return next();
+  /* Admin jobs authenticate with the server-side API key, not a pupil cookie. */
+  if (ADMIN_PATHS.has(path) && hasAdminApiKey(c)) return next();
+
+  const account = await currentAccount(c);
+  if (!account) {
+    return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  }
+  c.set('account' as never, account as never);
+  return next();
+});
+
+app.onError((err, c) => {
+  /* Details stay in the server log; the client only gets a generic message. */
+  console.error(
+    JSON.stringify({
+      event: 'unhandled_backend_error',
+      path: c.req.path,
+      msg: err instanceof Error ? err.message : String(err),
+    }),
+  );
+  return c.json({ ok: false, error: 'Internal server error' }, 500);
+});
+
+/* ---------------- account & curriculum access helpers ---------------- */
+async function currentAccount(c: Context<{ Bindings: Env }>): Promise<AccountRecord | null> {
+  const cookie = c.req.header('cookie');
+  /* Real sessions first; local test sessions only when TEST_AUTH is on. */
+  const accountId = (await readSession(c.env, cookie)) || (await readTestSession(c.env, cookie));
+  if (!accountId) return null;
+  return getAccountById(c.env, accountId);
+}
+
+function curriculumAccessError(
+  c: Context<{ Bindings: Env }>,
+  reason: 'university' | 'missing-selection' | 'invalid-selection',
+) {
+  if (reason === 'university') {
+    return c.json(
+      { ok: false, university: true, error: 'Curricula is not available for university accounts.' },
+      403,
+    );
+  }
+  if (reason === 'missing-selection') {
+    return c.json({ ok: false, onboarding: true, error: 'Onboarding required.' }, 409);
+  }
+  return c.json(
+    {
+      ok: false,
+      invalidSelection: true,
+      error: 'Your curriculum selection is invalid. Please contact support.',
+    },
+    409,
+  );
+}
+
+/* A PDF may only be downloaded when it belongs to a subject inside the
+   account's locked class. Bundles are cached by loadSubjectBundle. */
+async function isPdfKeyAllowed(
+  env: Env,
+  stage: string,
+  className: string,
+  key: string,
+): Promise<boolean> {
+  if (!r2KeyBelongsToLock(key, stage, className) || !/\.pdf$/i.test(key)) return false;
+  const index = await getPromptFilesIndex(env);
+  return index.files.some((entry) => {
+    const prefix = String(entry.r2Key || '').replace(/\/+$/, '');
+    return key.startsWith(`${prefix}/`) && (entry.pdfFiles || []).some((name) => key.endsWith(`/${name}`));
+  });
+}
+
+/* ---------------- local-only test sessions (never in production) ----------------
+   Disabled unless TEST_AUTH=1 in the local environment; a normal build gets 404. */
+app.post('/__test/login', async (c) => {
+  if (!isTestAuthEnabled(c.env)) return c.notFound();
+  const body = (await c.req.json().catch(() => null)) as {
+    email?: string;
+    verified?: boolean;
+  } | null;
+  const email = body && typeof body.email === 'string' ? body.email.trim() : '';
+  if (!email) return c.json({ ok: false, error: 'email is required.' }, 400);
+  const account = await ensureSyntheticAccount(c.env, email, body?.verified !== false);
+  const cookie = await issueTestSessionCookie(c.env, account.id);
+  if (!cookie) return c.notFound();
+  return c.json({ ok: true, account: publicProfile(account) }, 200, { 'set-cookie': cookie });
+});
+
+app.get('/', (c) =>
+  c.json({
+    ok: true,
+    service: 'ai-teacher-backend',
+    environment: c.env.ENVIRONMENT || 'production',
+    endpoints: [
+      '/api/health',
+      '/api/signup',
+      '/api/student',
+      '/api/curriculum',
+      '/api/curriculum/subject',
+      '/api/r2/image',
+      '/api/r2/pdf',
+      '/api/sessions',
+      '/api/chat',
+      '/api/lesson',
+      '/api/practice',
+    ],
+  }),
+);
+
+app.get('/api/health', async (c) => {
+  await ensureSchema(c.env.DB);
+  const dbOk = await checkDbHealth(c.env.DB);
+  const binding = await verifyDbBinding(c.env.DB);
+  let r2Subjects = 0;
+  let r2Ok = false;
+  try {
+    const idx = await getPromptFilesIndex(c.env);
+    r2Subjects = idx.count || idx.files.length;
+    r2Ok = true;
+  } catch {
+    r2Ok = false;
+  }
+
+  return c.json({
+    ok: dbOk && binding.ok && r2Ok,
+    service: 'ai-teacher-backend',
+    environment: c.env.ENVIRONMENT || 'production',
+    database: {
+      ok: dbOk && binding.ok,
+      binding: 'DB',
+      name: 'ai-teacher-db',
+      tables: binding.tables,
+      error: binding.error,
+    },
+    curriculumR2: { ok: r2Ok, bucket: 'lessons', totalSubjects: r2Subjects },
+    aiCache: {
+      kv: Boolean(c.env.AI_CACHE),
+      responsesBucket: Boolean(c.env.AI_RESPONSES),
+      responsesBucketName: 'lessons-response',
+    },
+    geminiConfigured: Boolean((c.env.GEMINI_API_KEY || '').trim()),
+    primaryModel: c.env.GEMINI_MODEL,
+    aiGateway: {
+      id: c.env.AI_GATEWAY_ID || null,
+      accountId: c.env.CLOUDFLARE_ACCOUNT_ID || null,
+      geminiBaseViaGateway: Boolean(
+        (c.env.GEMINI_BASE_URL || '').includes('gateway.ai.cloudflare.com'),
+      ),
+      authTokenConfigured: Boolean((c.env.AI_GATEWAY_TOKEN || '').trim()),
+      cacheTtl: c.env.AI_GATEWAY_CACHE_TTL || null,
+      skipCache: true,
+      thinkingLevel: c.env.GEMINI_THINKING_LEVEL || 'MINIMAL',
+    },
+    timestamp: new Date().toISOString(),
+  });
+});
+
+/* ---------------- Gemini Flash TTS (Kore, Iraqi Arabic) ---------------- */
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** Wrap raw 16-bit PCM from Gemini TTS into a playable WAV container. */
+function pcmToWav(pcm: Uint8Array, sampleRate = 24000, channels = 1, bitsPerSample = 16): Uint8Array {
+  const blockAlign = channels * (bitsPerSample / 8);
+  const byteRate = sampleRate * blockAlign;
+  const header = new ArrayBuffer(44);
+  const v = new DataView(header);
+  const write = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i));
+  };
+  write(0, 'RIFF');
+  v.setUint32(4, 36 + pcm.length, true);
+  write(8, 'WAVE');
+  write(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, channels, true);
+  v.setUint32(24, sampleRate, true);
+  v.setUint32(28, byteRate, true);
+  v.setUint16(32, blockAlign, true);
+  v.setUint16(34, bitsPerSample, true);
+  write(36, 'data');
+  v.setUint32(40, pcm.length, true);
+  const out = new Uint8Array(44 + pcm.length);
+  out.set(new Uint8Array(header), 0);
+  out.set(pcm, 44);
+  return out;
+}
+
+/** Local edge-tts fallback (EDGE_TTS_URL) with native Iraqi Arabic voices. */
+async function edgeTtsFallback(
+  env: Env,
+  text: string,
+  gender: string,
+): Promise<Response | null> {
+  const base = (env.EDGE_TTS_URL || '').trim();
+  if (!base) return null;
+  const voice = gender === 'male' ? 'ar-IQ-BasselNeural' : 'ar-IQ-RanaNeural';
+  try {
+    const res = await fetch(base, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, voice, rate: '+0%', pitch: '+0Hz' }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) return null;
+    const audio = await res.arrayBuffer();
+    if (!audio.byteLength) return null;
+    console.log(JSON.stringify({ event: 'edge_tts_ok', voice, bytes: audio.byteLength }));
+    return new Response(audio, {
+      headers: {
+        'content-type': res.headers.get('content-type') || 'audio/mpeg',
+        'cache-control': 'private, max-age=86400',
+        'x-tts-provider': 'edge',
+        'x-tts-voice': voice,
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
+app.post('/api/tts', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const text = String(body.text || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1200);
+  if (!text) return c.json({ ok: false, error: 'text is required.' }, 400);
+
+  const ttsAccount = await currentAccount(c);
+  if (ttsAccount) {
+    const quota = await reserveAiQuota(c.env.DB, ttsAccount.id, { ip: clientIp(c) });
+    if (!quota.allowed) {
+      return c.json(
+        {
+          ok: false,
+          quota: true,
+          error: 'AI usage limit reached for this account. Please try again later.',
+          retryAfterSeconds: quota.retryAfterSeconds,
+        },
+        429,
+      );
+    }
+  }
+
+  const gender = String(body.gender || '').toLowerCase() === 'male' ? 'male' : 'female';
+  const voice = c.env.GEMINI_TTS_VOICE || (gender === 'male' ? 'Puck' : 'Kore');
+  const language = c.env.GEMINI_TTS_LANGUAGE || 'ar-IQ';
+  /* TTS quota is tiny (free tier ~10 calls/day), so identical narration
+     segments are served from KV forever-ish and never hit Gemini twice. */
+  const cacheKey = `tts:v2:${await sha256Hex(`${voice}|${language}|${text}`)}`;
+  if (c.env.AI_CACHE) {
+    try {
+      const hit = await c.env.AI_CACHE.get(cacheKey, 'arrayBuffer');
+      if (hit) {
+        return new Response(hit, {
+          headers: {
+            'content-type': 'audio/wav',
+            'cache-control': 'private, max-age=86400',
+            'x-tts-cache': 'hit',
+            'x-tts-voice': voice,
+          },
+        });
+      }
+    } catch {
+      /* fall through to generation */
+    }
+  }
+
+  try {
+    const result = await callGeminiTts(c.env, {
+      text,
+      voice,
+      languageCode: language,
+      gender,
+    });
+    const rateMatch = /rate=(\d+)/i.exec(result.mimeType);
+    const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+    const wav = pcmToWav(base64ToBytes(result.data), sampleRate);
+
+    if (c.env.AI_CACHE) {
+      c.executionCtx.waitUntil(
+        c.env.AI_CACHE.put(cacheKey, wav, { expirationTtl: 60 * 60 * 24 * 30 }).catch(() => {}),
+      );
+    }
+    const audioScope = ttsAccount ? `${(await sha256Hex(ttsAccount.id)).slice(0, 16)}/` : '';
+    if (c.env.AI_RESPONSES) {
+      c.executionCtx.waitUntil(
+        c.env.AI_RESPONSES.put(
+          `ai-audio/${audioScope}${new Date().toISOString().slice(0, 10)}/${cacheKey.slice(7)}.wav`,
+          wav,
+          { httpMetadata: { contentType: 'audio/wav' }, customMetadata: { voice, language } },
+        ).catch(() => {}),
+      );
+    }
+
+    return new Response(wav, {
+      headers: {
+        'content-type': 'audio/wav',
+        'cache-control': 'private, max-age=86400',
+        'x-tts-model': result.model,
+        'x-tts-voice': voice,
+        'x-tts-language': language,
+      },
+    });
+  } catch (err) {
+    console.error('Gemini TTS failed:', err instanceof Error ? err.message : err);
+        /* Optional local edge-tts server (EDGE_TTS_URL), when configured. */
+    const edge = await edgeTtsFallback(c.env, text, gender);
+    if (edge) return edge;
+    return c.json(
+      { ok: false, error: err instanceof Error ? err.message : 'TTS failed.' },
+      502,
+    );
+  }
+});
+
+/* ---------------- AI explanatory image (async, cached) ---------------- */
+app.post('/api/illustration', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const prompt = String(body.prompt || '').trim().slice(0, 900);
+  if (!prompt) return c.json({ ok: false, error: 'prompt is required.' }, 400);
+  const illAccount = await currentAccount(c);
+  if (illAccount) {
+    const quota = await reserveAiQuota(c.env.DB, illAccount.id, { ip: clientIp(c) });
+    if (!quota.allowed) {
+      return c.json(
+        {
+          ok: false,
+          quota: true,
+          error: 'AI usage limit reached for this account. Please try again later.',
+          retryAfterSeconds: quota.retryAfterSeconds,
+        },
+        429,
+      );
+    }
+  }
+  const url = await getOrGenerateIllustration(c.env, prompt, illAccount?.id || null);
+  return c.json({ ok: Boolean(url), url: url || null });
+});
+
+/* ---------------- Account session & onboarding ---------------- */
+app.get('/api/me', async (c) => {
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  return c.json({ ok: true, account: publicProfile(account) });
+});
+
+app.post('/api/auth/logout', async (c) => {
+  const cookie = await destroySession(c.env, c.req.header('cookie'));
+  return c.json({ ok: true }, 200, { 'set-cookie': cookie });
+});
+
+app.post('/api/onboarding/curriculum', async (c) => {
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+
+  const tree = await getCurriculumTree(c.env);
+  const result = await lockCurriculumSelection(
+    c.env,
+    account.id,
+    tree,
+    {
+      level: body.level === 'university' ? 'university' : 'school',
+      stage: typeof body.stage === 'string' ? body.stage : undefined,
+      className: typeof body.className === 'string' ? body.className : undefined,
+    },
+    { requireVerified: (c.env.REQUIRE_EMAIL_VERIFICATION || '').trim() === '1' },
+  );
+
+  if (result.status === 'locked') {
+    return c.json({ ok: true, account: publicProfile(result.account) });
+  }
+  if (result.status === 'already-locked') {
+    return c.json(
+      {
+        ok: false,
+        locked: true,
+        error: 'Your curriculum is already confirmed and cannot be changed.',
+        account: publicProfile(result.account),
+      },
+      409,
+    );
+  }
+  if (result.status === 'invalid') {
+    const notVerified = result.reason === 'email-not-verified';
+    return c.json(
+      {
+        ok: false,
+        reason: result.reason,
+        error: notVerified ? 'Email verification required.' : 'Invalid curriculum selection.',
+      },
+      notVerified ? 403 : 400,
+    );
+  }
+  return c.json({ ok: false, error: 'Account not found.' }, 404);
+});
+
+/* ---------------- Student Signup, Sign-in & Profile ---------------- */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 8;
+
+/** Shared tail of sign-up and sign-in: link the profile, open a 3h session. */
+async function completeAccountSignIn(
+  c: Context<{ Bindings: Env }>,
+  account: AccountRecord,
+  student: unknown,
+  extra: Record<string, unknown> = {},
+): Promise<Response> {
+  await c.env.DB.prepare('UPDATE accounts SET last_login_at = ? WHERE id = ?')
+    .bind(new Date().toISOString(), account.id)
+    .run();
+
+  const studentId =
+    student && typeof student === 'object' && 'id' in student
+      ? String((student as { id: unknown }).id)
+      : '';
+  if (studentId) {
+    await c.env.DB.prepare('UPDATE students SET account_id = ? WHERE id = ?')
+      .bind(account.id, studentId)
+      .run();
+  }
+
+  let cookie: string;
+  try {
+    cookie = await issueSessionCookie(c.env, account.id, {
+      userAgent: c.req.header('user-agent'),
+      ip: c.req.header('x-real-ip') || c.req.header('cf-connecting-ip'),
+    });
+  } catch (err) {
+    console.error('Failed to create session:', err);
+    return c.json({ ok: false, error: 'Failed to create the login session.' }, 500);
+  }
+
+  return c.json({ ok: true, ...extra, student, account: publicProfile(account) }, 200, {
+    'set-cookie': cookie,
+  });
+}
+
+app.post('/api/signup', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+
+  const email = typeof body.email === 'string' ? body.email.trim() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!EMAIL_RE.test(email)) {
+    return c.json({ ok: false, error: 'Valid email is required.' }, 400);
+  }
+  if (password.length < MIN_PASSWORD_LENGTH || password.length > 200) {
+    return c.json(
+      { ok: false, error: `Password must be ${MIN_PASSWORD_LENGTH}-200 characters.` },
+      400,
+    );
+  }
+
+  await ensureSchema(c.env.DB);
+  const signupKey = `signup:ip:${clientIp(c)}`;
+  const signupState = await throttleState(c.env.DB, signupKey);
+  if (signupState.locked) return tooManyAttempts(c, signupState);
+  await registerAttempt(c.env.DB, signupKey, SIGNUP_IP_POLICY);
+
+  const normalizedEmail = email.toLowerCase();
+  const existing = await getAccountByEmail(c.env, normalizedEmail);
+  if (existing) {
+    /* Never take over an existing account: the password must be entered
+       through /api/auth/login instead. */
+    return c.json(
+      { ok: false, exists: true, error: 'An account with this email already exists. Sign in instead.' },
+      409,
+    );
+  }
+
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    'INSERT INTO accounts (id, email, email_verified, password_hash) VALUES (?, ?, 0, ?)',
+  )
+    .bind(id, normalizedEmail, await hashPassword(password))
+    .run();
+  const account = await getAccountById(c.env, id);
+  if (!account) {
+    return c.json({ ok: false, error: 'Failed to create the account.' }, 500);
+  }
+
+  /* Hashed, expiring proof-of-email token. Delivery is not wired yet, so it
+     is only echoed back when EMAIL_VERIFICATION_DEBUG=1 (local testing). */
+  const verifyToken = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  await createEmailVerification(
+    c.env.DB,
+    id,
+    await sha256Hex(verifyToken),
+    new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+  );
+
+  const student = await upsertStudent(c.env.DB, {
+    email,
+    level: typeof body.level === 'string' ? body.level : '',
+    grade: typeof body.grade === 'string' ? body.grade : '',
+    className: typeof body.className === 'string' ? body.className : '',
+    preferredLang: typeof body.lang === 'string' ? body.lang : typeof body.preferredLang === 'string' ? body.preferredLang : 'ar',
+  });
+
+  c.executionCtx.waitUntil(
+    emitFrontendWebhook(c.env, 'student.signed_up', {
+      studentId: student.id,
+      level: student.level,
+      grade: student.grade,
+    }),
+  );
+
+  return completeAccountSignIn(c, account, student, {
+    returning: false,
+    ...((c.env.EMAIL_VERIFICATION_DEBUG || '').trim() === '1'
+      ? { emailVerificationToken: verifyToken }
+      : {}),
+  });
+});
+
+/* Sign in to an existing account. Unknown email and wrong password get the
+   same generic answer, and the dummy hash keeps both timings similar. */
+
+app.post('/api/auth/login', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!EMAIL_RE.test(email) || !password) {
+    return c.json({ ok: false, error: 'Email and password are required.' }, 400);
+  }
+  if (password.length < MIN_PASSWORD_LENGTH || password.length > 200) {
+    return c.json({ ok: false, error: 'Invalid email or password.' }, 401);
+  }
+
+  await ensureSchema(c.env.DB);
+  const ip = clientIp(c);
+  const accountKey = `login:acct:${await sha256Hex(email)}`;
+  const ipKey = `login:ip:${ip}`;
+  const [accountState, ipState] = await Promise.all([
+    throttleState(c.env.DB, accountKey),
+    throttleState(c.env.DB, ipKey),
+  ]);
+  if (accountState.locked) return tooManyAttempts(c, accountState);
+  if (ipState.locked) return tooManyAttempts(c, ipState);
+
+  const account = await getAccountByEmail(c.env, email);
+  const valid = await verifyPassword(password, account?.password_hash || DUMMY_PASSWORD_HASH);
+  if (!account || !valid) {
+    await Promise.all([
+      registerAttempt(c.env.DB, accountKey, LOGIN_ACCOUNT_POLICY),
+      registerAttempt(c.env.DB, ipKey, LOGIN_IP_POLICY),
+    ]);
+    return c.json({ ok: false, error: 'Invalid email or password.' }, 401);
+  }
+  await clearFailures(c.env.DB, accountKey);
+
+  /* Migrate legacy pbkdf2-sha256 digests to salted SHA-256 on successful login. */
+  if (needsPasswordRehash(account.password_hash)) {
+    await updateAccountPasswordHash(c.env.DB, account.id, await hashPassword(password));
+  }
+
+  const student = await getStudentByEmail(c.env.DB, account.email);
+  return completeAccountSignIn(c, account, student, { returning: true });
+});
+
+/* Proof of email ownership. The raw token is never stored, only its SHA-256. */
+app.post('/api/auth/verify-email', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const token = body && typeof body.token === 'string' ? body.token.trim() : '';
+  if (!token) return c.json({ ok: false, error: 'token is required.' }, 400);
+  await ensureSchema(c.env.DB);
+  const verified = await consumeEmailVerification(c.env.DB, await sha256Hex(token));
+  return verified
+    ? c.json({ ok: true, verified: true })
+    : c.json({ ok: false, error: 'Invalid or expired verification token.' }, 400);
+});
+
+/* Re-issue a verification token for the signed-in account. */
+app.post('/api/auth/resend-verification', async (c) => {
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  if (account.email_verified) return c.json({ ok: true, alreadyVerified: true });
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  await createEmailVerification(
+    c.env.DB,
+    account.id,
+    await sha256Hex(token),
+    new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+  );
+  return c.json({
+    ok: true,
+    sent: false,
+    ...((c.env.EMAIL_VERIFICATION_DEBUG || '').trim() === '1' ? { token } : {}),
+  });
+});
+
+app.get('/api/student', async (c) => {
+  /* The student profile is always the signed-in account's own row. */
+  const account = await currentAccount(c);
+  if (!account) {
+    return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  }
+  const student = await getStudentByEmail(c.env.DB, account.email);
+  if (!student) {
+    return c.json({ ok: false, error: 'Student not found.' }, 404);
+  }
+  const [sessions, progress] = await Promise.all([
+    listSessions(c.env.DB, student.id, 15),
+    getStudentProgressSummary(c.env.DB, student.id, 15),
+  ]);
+  return c.json({ ok: true, student, sessions, progress });
+});
+
+/* Token usage for the signed-in pupil's own sessions only. */
+app.get('/api/student/usage', async (c) => {
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  const student = await getStudentByEmail(c.env.DB, account.email);
+  if (!student) return c.json({ ok: true, usage: [] });
+  const days = Math.min(365, Math.max(1, Number(c.req.query('days') || 30) || 30));
+  const usage = await getStudentUsageSummary(c.env.DB, student.id, days);
+  return c.json({ ok: true, days, usage });
+});
+
+/* The pupil owns their data: delete the account and everything linked to it. */
+app.delete('/api/account', async (c) => {
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  /* Destructive and irreversible: require the password again. */
+  const confirm = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  if (account.password_hash) {
+    const password = typeof confirm.password === 'string' ? confirm.password : '';
+    if (!password || !(await verifyPassword(password, account.password_hash))) {
+      return c.json(
+        { ok: false, error: 'Password confirmation is required to delete the account.' },
+        403,
+      );
+    }
+  }
+  const student = await getStudentByEmail(c.env.DB, account.email);
+  if (student) {
+    await c.env.DB.prepare(
+      'DELETE FROM messages WHERE session_id IN (SELECT id FROM sessions WHERE student_id = ?)',
+    )
+      .bind(student.id)
+      .run();
+    await c.env.DB.prepare(
+      'DELETE FROM ai_usage_logs WHERE session_id IN (SELECT id FROM sessions WHERE student_id = ?)',
+    )
+      .bind(student.id)
+      .run();
+    await c.env.DB.prepare('DELETE FROM sessions WHERE student_id = ?').bind(student.id).run();
+    await c.env.DB.prepare('DELETE FROM lesson_progress WHERE student_id = ?').bind(student.id).run();
+    await c.env.DB.prepare('DELETE FROM practice_attempts WHERE student_id = ?').bind(student.id).run();
+    await c.env.DB.prepare('DELETE FROM students WHERE id = ?').bind(student.id).run();
+  }
+  await c.env.DB.prepare('DELETE FROM email_verifications WHERE account_id = ?').bind(account.id).run();
+  await c.env.DB.prepare('DELETE FROM auth_sessions WHERE account_id = ?').bind(account.id).run();
+  await c.env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(account.id).run();
+  const r2Deleted = await purgeAccountArchive(c.env, account.id).catch(() => 0);
+  return c.json({ ok: true, deleted: true, r2ObjectsDeleted: r2Deleted }, 200, {
+    'set-cookie': clearSessionCookie(),
+  });
+});
+
+/* ---------------- R2 Curriculum & Textbook Assets ---------------- */
+app.get('/api/curriculum', async (c) => {
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+
+  const fullTree = await getCurriculumTree(c.env);
+  const access = accessForAccount(fullTree, account);
+  if (!access.allowed) return curriculumAccessError(c, access.reason);
+
+  /* The response is built from the locked selection only; the broad
+     catalogue never leaves the server. */
+  const tree = filterCurriculumTree(fullTree, access);
+  const stageFilter = normalizeText(c.req.query('stage') || '');
+  const classFilter = normalizeText(c.req.query('className') || '');
+  const searchFilter = normalizeText(c.req.query('q') || '');
+
+  let stages = tree.stages;
+  if (stageFilter) {
+    stages = stages.filter((s) => normalizeText(s.stage) === stageFilter);
+  }
+  if (classFilter || searchFilter) {
+    stages = stages
+      .map((s) => ({
+        ...s,
+        classes: s.classes
+          .filter((cl) => !classFilter || normalizeText(cl.className) === classFilter)
+          .map((cl) => ({
+            ...cl,
+            subjects: cl.subjects.filter(
+              (sub) => !searchFilter || normalizeText(sub.subject).includes(searchFilter),
+            ),
+          }))
+          .filter((cl) => cl.subjects.length > 0),
+      }))
+      .filter((s) => s.classes.length > 0);
+  }
+
+  return c.json({
+    ok: true,
+    locked: { stage: access.stage, className: access.className },
+    totalSubjects: stages.reduce(
+      (sum, s) => sum + s.classes.reduce((n, cl) => n + cl.subjects.length, 0),
+      0,
+    ),
+    updatedAt: tree.updatedAt,
+    stages,
+  });
+});
+
+app.get('/api/curriculum/subject', async (c) => {
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+
+  const fullTree = await getCurriculumTree(c.env);
+  const access = accessForAccount(fullTree, account);
+  if (!access.allowed) return curriculumAccessError(c, access.reason);
+
+  const pathParam = (c.req.query('path') || '').trim();
+  const subject = (c.req.query('subject') || '').trim();
+
+  /* Direct links are checked against the lock before any R2 read. */
+  if (pathParam && !canReadSubjectPath(pathParam, access)) {
+    return c.json(
+      { ok: false, forbidden: true, error: 'This subject is outside your locked curriculum.' },
+      403,
+    );
+  }
+
+  /* Client stage/class parameters are ignored: resolution is always
+     scoped to the account's locked stage and class. */
+  const entry = await resolveSubjectEntry(c.env, {
+    subjectPath: pathParam || undefined,
+    stage: access.stage,
+    className: access.className,
+    subject: subject || undefined,
+  });
+
+  if (!entry) {
+    return c.json({ ok: false, error: 'Curriculum subject not found in R2.' }, 404);
+  }
+
+  const bundle = await loadSubjectBundle(c.env, entry);
+  const book = bundle.pack.sourceDependencies?.books?.[0];
+  const audit = auditSubjectBundle(bundle);
+  const bookKey = (book?.markdownFile || '').replace(/\.md$/i, '') || bundle.entry.subject;
+  c.executionCtx.waitUntil(
+    upsertCurriculumBook(c.env.DB, {
+      subjectPath: bundle.entry.subjectPath,
+      bookKey,
+      fileName: book?.markdownFile || '',
+      edition: audit.edition,
+      schoolYear: audit.schoolYear,
+      pages: audit.bookPages,
+      contentHash: await sha256Hex(`${bundle.markdownText}\n${bundle.csvText}`),
+    }).catch(() => {}),
+  );
+  const catalog = (bundle.pack.lessonCatalog || []).map((item) => {
+    const fullImgKey = imageR2KeyForLesson(bundle.entry, item.imagePath);
+    return {
+      index: item.index,
+      lessonPageName: item.lessonPageName.normalize('NFKC'),
+      sourcePdfPage: item.sourcePdfPage,
+      imagePath: item.imagePath,
+      imageUrl: fullImgKey ? buildImageApiUrl(fullImgKey) : undefined,
+      imageCaption: item.imageCaption,
+      bookDisplayName: item.bookDisplayName,
+    };
+  });
+
+  return c.json({
+    ok: true,
+    subjectPath: bundle.entry.subjectPath,
+    category: inferSubjectCategory(bundle.pack.label?.subject || ''),
+    label: bundle.pack.label,
+    book: {
+      authority: book?.authority || 'جمهورية العراق — وزارة التربية',
+      pdfSource: book?.pdfSource,
+      pdfPageCount: book?.pdfPageCount,
+      markdownFile: book?.markdownFile,
+      pdfKey: bundle.pdfKey,
+      pdfUrl: bundle.pdfKey ? buildPdfApiUrl(bundle.pdfKey) : undefined,
+    },
+    contentPolicySummary: bundle.pack.contentPolicy?.summary,
+    lessons: catalog,
+    quality: audit,
+  });
+});
+
+app.get('/api/r2/image', async (c) => {
+  const key = (c.req.query('key') || '').trim();
+  if (
+    !key ||
+    key.includes('..') ||
+    !key.includes('/imgs/') ||
+    !/\.(jpe?g|png|webp)$/i.test(key)
+  ) {
+    return c.json({ ok: false, error: 'Invalid image key.' }, 400);
+  }
+
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  const fullTree = await getCurriculumTree(c.env);
+  const access = accessForAccount(fullTree, account);
+  if (!access.allowed) return curriculumAccessError(c, access.reason);
+  if (!r2KeyBelongsToLock(key, access.stage, access.className)) {
+    return c.json({ ok: false, forbidden: true, error: 'This image is outside your locked curriculum.' }, 403);
+  }
+
+  const obj = await c.env.LESSONS_BUCKET.get(key);
+  if (!obj) {
+    return c.json({ ok: false, error: 'Lesson image not found.' }, 404);
+  }
+
+  const ext = key.split('.').pop()?.toLowerCase();
+  const contentType =
+    ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+
+  return new Response(obj.body, {
+    headers: {
+      'content-type': obj.httpMetadata?.contentType || contentType,
+      'cache-control': 'public, max-age=86400',
+    },
+  });
+});
+
+app.get('/api/r2/pdf', async (c) => {
+  const key = (c.req.query('key') || '').trim();
+  if (
+    !key ||
+    key.includes('..') ||
+    key.split('/').length < 3 ||
+    !/\.pdf$/i.test(key)
+  ) {
+    return c.json({ ok: false, error: 'Invalid PDF key.' }, 400);
+  }
+
+  const account = await currentAccount(c);
+  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  const fullTree = await getCurriculumTree(c.env);
+  const access = accessForAccount(fullTree, account);
+  if (!access.allowed) return curriculumAccessError(c, access.reason);
+  if (!(await isPdfKeyAllowed(c.env, access.stage, access.className, key))) {
+    return c.json({ ok: false, forbidden: true, error: 'This book is outside your locked curriculum.' }, 403);
+  }
+
+  const rangeHeader = c.req.header('range');
+  const obj = await c.env.LESSONS_BUCKET.get(
+    key,
+    rangeHeader ? { range: c.req.raw.headers } : undefined,
+  );
+  if (!obj) {
+    return c.json({ ok: false, error: 'PDF book not found.' }, 404);
+  }
+
+  const fileName = key.split('/').pop() || 'book.pdf';
+  const headers = new Headers();
+  headers.set('content-type', 'application/pdf');
+  headers.set('accept-ranges', 'bytes');
+  headers.set('cache-control', 'public, max-age=86400');
+  headers.set('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+
+  if ('range' in obj && obj.range) {
+    const r = obj.range as { offset?: number; length?: number };
+    const start = r.offset ?? 0;
+    const len = r.length ?? obj.size - start;
+    headers.set('content-range', `bytes ${start}-${start + len - 1}/${obj.size}`);
+    headers.set('content-length', String(len));
+    return new Response(obj.body, { status: 206, headers });
+  }
+
+  headers.set('content-length', String(obj.size));
+  return new Response(obj.body, { status: 200, headers });
+});
+
+/* ---------------- Sessions History ---------------- */
+/** True when the chat session is not owned by the signed-in account. */
+async function sessionOwnedByAnotherAccount(
+  c: Context<{ Bindings: Env }>,
+  session: { student_id?: string | null },
+): Promise<boolean> {
+  const account = await currentAccount(c);
+  if (!account) return true;
+  const student = await getStudentByEmail(c.env.DB, account.email);
+  if (!student) return true;
+  const ownerId = session.student_id || null;
+  if (!ownerId) return true;
+  return student.id !== ownerId;
+}
+
+app.get('/api/sessions', async (c) => {
+  /* Auth middleware already required a session. Only this account's history. */
+  const account = await currentAccount(c);
+  if (!account) {
+    return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
+  }
+  const limitRaw = Number(c.req.query('limit') || 20);
+  const limit = Number.isFinite(limitRaw) ? Math.min(50, Math.max(1, limitRaw)) : 20;
+  const student = await getStudentByEmail(c.env.DB, account.email);
+  if (!student) {
+    return c.json({ ok: true, sessions: [] });
+  }
+  const sessions = await listSessions(c.env.DB, student.id, limit);
+  return c.json({ ok: true, sessions });
+});
+
+app.get('/api/sessions/:id', async (c) => {
+  const id = (c.req.param('id') || '').trim();
+  if (!id || id.length > 80) {
+    return c.json({ ok: false, error: 'Invalid session id.' }, 400);
+  }
+  const data = await getSessionWithMessages(c.env.DB, id);
+  if (!data.session) {
+    return c.json({ ok: false, error: 'Session not found.' }, 404);
+  }
+  if (await sessionOwnedByAnotherAccount(c, data.session)) {
+    return c.json({ ok: false, error: 'Session not found.' }, 404);
+  }
+  return c.json({ ok: true, ...data });
+});
+
+app.delete('/api/sessions/:id', async (c) => {
+  const id = (c.req.param('id') || '').trim();
+  if (!id || id.length > 80) {
+    return c.json({ ok: false, error: 'Invalid session id.' }, 400);
+  }
+  const data = await getSessionWithMessages(c.env.DB, id);
+  if (!data.session) {
+    return c.json({ ok: false }, 404);
+  }
+  if (await sessionOwnedByAnotherAccount(c, data.session)) {
+    return c.json({ ok: false }, 404);
+  }
+  const deleted = await deleteSessionById(c.env.DB, id);
+  return c.json({ ok: deleted });
+});
+
+/* ---------------- Shared Tutor Execution Pipeline ---------------- */
+async function executeTutorTurn(
+  c: Context<{ Bindings: Env }>,
+  endpoint: string,
+  body: Record<string, unknown>,
+  isLessonStart: boolean,
+  sse?: SseSend,
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  await ensureSchema(c.env.DB);
+  /* Per-stage latency measurement (logged with the usage row). */
+  const startedAt = Date.now();
+  let stageMark = startedAt;
+  const stages: Record<string, number> = {};
+  const mark = (name: string) => {
+    const now = Date.now();
+    stages[name] = now - stageMark;
+    stageMark = now;
+  };
+  const lang = typeof body.lang === 'string' && body.lang.trim() ? body.lang.trim() : 'ar';
+  const mode = normalizeTutorMode(body.mode);
+  /* A signed-in account always wins over any email sent by the browser:
+     one account can never act as another. */
+  const account = await currentAccount(c);
+  const email = account
+    ? account.email
+    : typeof body.email === 'string'
+      ? body.email.trim()
+      : '';
+  const level = typeof body.level === 'string' ? body.level.trim() : '';
+  const grade = typeof body.grade === 'string' ? body.grade.trim() : '';
+  const className = typeof body.className === 'string' ? body.className.trim() : '';
+  const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+  let subjectPath = typeof body.subjectPath === 'string' ? body.subjectPath.trim() : '';
+  let topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+  let lessonIndex =
+    typeof body.lessonIndex === 'number' && Number.isFinite(body.lessonIndex)
+      ? body.lessonIndex
+      : typeof body.lessonIndex === 'string' && Number.isFinite(Number(body.lessonIndex))
+        ? Number(body.lessonIndex)
+        : undefined;
+  const imageDataUrl =
+    typeof body.imageDataUrl === 'string' && body.imageDataUrl.startsWith('data:image/')
+      ? body.imageDataUrl
+      : undefined;
+  const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : undefined;
+  const fileText = typeof body.fileText === 'string' ? body.fileText : undefined;
+
+  /* Server-side payload caps (the browser is not the only client). */
+  const LIMITS = {
+    message: 8000,
+    topic: 300,
+    fileName: 200,
+    fileText: 200_000,
+    imageDataUrl: 6_000_000,
+    subjectPath: 300,
+  };
+  if (
+    (topic && topic.length > LIMITS.topic) ||
+    (fileName && fileName.length > LIMITS.fileName) ||
+    (fileText && fileText.length > LIMITS.fileText) ||
+    (imageDataUrl && imageDataUrl.length > LIMITS.imageDataUrl) ||
+    (subjectPath && subjectPath.length > LIMITS.subjectPath)
+  ) {
+    const payload = { ok: false, error: 'Request payload exceeds the allowed size.' };
+    if (sse) await sse('error', payload);
+    return { status: 413, payload };
+  }
+
+  const rawMessage =
+    typeof body.message === 'string' && body.message.trim()
+      ? body.message.trim()
+      : topic
+        ? lang === 'ar'
+          ? `اشرح لي درس: ${topic}`
+          : `Explain the lesson: ${topic}`
+        : imageDataUrl
+          ? lang === 'ar'
+            ? 'حل واشرح هذه المسألة من الصورة خطوة بخطوة'
+            : 'Solve and explain the problem in this image step by step'
+          : '';
+
+  if (!rawMessage) {
+    const payload = { ok: false, error: 'message or topic is required.' };
+    if (sse) await sse('error', payload);
+    return { status: 400, payload };
+  }
+  if (rawMessage.length > LIMITS.message) {
+    const payload = { ok: false, error: 'Message is too long.' };
+    if (sse) await sse('error', payload);
+    return { status: 413, payload };
+  }
+
+  if (sse) await sse('status', { phase: 'preparing' });
+
+  let student = email ? await getStudentByEmail(c.env.DB, email) : null;
+  if (email && !student) {
+    student = await upsertStudent(c.env.DB, {
+      email,
+      level: account?.level || level,
+      grade,
+      className: account?.locked_class || className,
+      preferredLang: lang,
+    });
+  }
+
+  /* D1 locked curriculum wins over client-supplied grade/class so R2
+     resolution always targets the locked grade folder in bucket lessons. */
+  const effectiveLevel = account?.level || level || student?.level || '';
+  const effectiveGrade = grade || student?.grade || '';
+  const effectiveStage = account?.locked_stage || '';
+  const effectiveClass =
+    account?.locked_class || className || student?.class_name || '';
+
+  /* Curriculum answers require a locked school selection: never search the
+     whole catalogue for an un-onboarded or university account. */
+  if (!account || !account.locked_at || !account.locked_stage || !account.locked_class) {
+    const university = account?.level === 'university';
+    const payload = {
+      ok: false,
+      ...(university ? { university: true } : { onboarding: true }),
+      error: university
+        ? 'Curricula is not available for university accounts.'
+        : 'Choose your grade and book before starting the chat.',
+    };
+    if (sse) await sse('error', payload);
+    return { status: university ? 403 : 409, payload };
+  }
+
+  /* Per-account AI quota (requests/minute, requests/day, tokens/day). */
+  const quota = await reserveAiQuota(c.env.DB, account.id, {
+    ip: clientIp(c),
+    estimatedTokens: mode === 'quick' ? 1200 : 2600,
+  });
+  if (!quota.allowed) {
+    const payload = {
+      ok: false,
+      quota: true,
+      error: 'AI usage limit reached for this account. Please try again later.',
+      retryAfterSeconds: quota.retryAfterSeconds,
+    };
+    if (sse) await sse('error', payload);
+    return { status: 429, payload };
+  }
+
+  if (subjectPath && account?.locked_stage && account?.locked_class) {
+    const access = {
+      allowed: true as const,
+      stage: account.locked_stage,
+      className: account.locked_class,
+    };
+    if (!canReadSubjectPath(subjectPath, access)) {
+      subjectPath = '';
+    }
+  }
+
+  let sessionIdHint =
+    typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined;
+
+  /* A session id is not a capability: only its owner may continue it. A
+     foreign or stale id is dropped, so the turn starts a fresh session
+     instead of reading/writing someone else's history. */
+  const hintedSession = sessionIdHint
+    ? (await getSessionWithMessages(c.env.DB, sessionIdHint)).session
+    : null;
+  const existingSession =
+    hintedSession && student?.id && hintedSession.student_id === student.id
+      ? hintedSession
+      : null;
+  if (!existingSession) sessionIdHint = undefined;
+  if (existingSession) {
+    subjectPath = subjectPath || existingSession.subject_path || '';
+    if (!(typeof lessonIndex === 'number' && lessonIndex > 0) && existingSession.lesson_index) {
+      lessonIndex = Number(existingSession.lesson_index);
+    }
+    topic = topic || existingSession.lesson_topic || '';
+  }
+
+  const schoolPupil = Boolean(account && account.level !== 'university' && account.locked_class);
+  if (schoolPupil && !existingSession && (!subjectPath || !(typeof lessonIndex === 'number' && lessonIndex > 0))) {
+    const payload = {
+      ok: false,
+      needLesson: true,
+      error:
+        lang === 'ar'
+          ? 'اختر كتاب صفك ثم الدرس قبل بدء المحادثة.'
+          : lang === 'de'
+            ? 'Wähle zuerst ein Buch deiner Klasse und dann die Lektion.'
+            : 'Choose a book from your class, then the lesson, before starting the chat.',
+    };
+    if (sse) await sse('error', payload);
+    return { status: 400, payload };
+  }
+
+  // Resolve subject path for Vectorize filter + light prompt pack (not full .md when vectors hit)
+  const entry = await resolveSubjectEntry(c.env, {
+    subjectPath: subjectPath || undefined,
+    stage: effectiveStage || undefined,
+    level: effectiveLevel || undefined,
+    grade: effectiveGrade || undefined,
+    className: effectiveClass || undefined,
+    subject: subject || undefined,
+    queryText: `${topic} ${rawMessage}`,
+  });
+  mark('resolve_subject');
+
+  const bundle = entry
+    ? await loadSubjectBundle(c.env, entry, {
+        sessionId: sessionIdHint,
+        grade: effectiveGrade,
+        subject: subject || undefined,
+        resolvePdf: true,
+        loadMarkdown: true,
+      })
+    : null;
+  mark('load_bundle');
+  if (bundle && typeof lessonIndex === 'number' && lessonIndex > 0) {
+    const chosen = (bundle.pack.lessonCatalog || []).find((item) => item.index === lessonIndex);
+    if (chosen?.lessonPageName) topic = chosen.lessonPageName.normalize('NFKC');
+  }
+
+  let vectorChunks: Awaited<ReturnType<typeof queryCurriculumVectors>> = [];
+  /* Dialect + spelling tolerant query is used for retrieval only; the
+     pupil's original wording is what gets shown to the model as their words. */
+  const queryUnderstanding = expandStudentQuery(`${topic} ${rawMessage}`.trim());
+  const retrievalQuery = queryUnderstanding.expanded || `${topic} ${rawMessage}`.trim();
+  try {
+    if (sse) await sse('status', { phase: 'vectorize_query' });
+    vectorChunks = await queryCurriculumVectors(c.env, {
+      query: retrievalQuery,
+      subjectPath: entry?.subjectPath || subjectPath || null,
+      stage: effectiveStage || null,
+      className: effectiveClass || null,
+      subject: subject || entry?.subject || null,
+      lessonTitle: topic || null,
+      topK: 8,
+    });
+  } catch (err) {
+    console.error('Vectorize query failed:', err instanceof Error ? err.message : err);
+    vectorChunks = [];
+  }
+  mark('vectorize');
+
+  /* Keep Vectorize hits and always load the matching R2 markdown/CSV pack. */
+  const strongVectors = vectorChunks.filter((c) => c.score >= VECTORIZE_MIN_SCORE);
+  const useVectors = strongVectors.length > 0;
+  const retrieved = bundle
+    ? retrieveRelevantLessons(bundle, retrievalQuery, lessonIndex, 3)
+    : null;
+  mark('lesson_retrieval');
+
+  /* Hybrid evidence: semantic + Arabic keyword + reranking, page-linked. */
+  const evidence = buildRerankedEvidence({
+    query: retrievalQuery,
+    vectorChunks: strongVectors,
+    bundle,
+    lessonIndex: typeof lessonIndex === 'number' && lessonIndex > 0 ? lessonIndex : undefined,
+    topK: 6,
+  });
+  mark('rerank');
+
+  /* The official PDF is the authoritative source: attach it to Gemini when the
+     extracted markdown is weak (or a specific lesson is locked), so the model
+     reads the real pages instead of guessing from OCR text. */
+  let documentDataUrl: string | undefined;
+  const pdfInlineMode = (c.env.PDF_INLINE_MODE || 'weak').trim().toLowerCase();
+  const pdfMaxBytes = Number(c.env.PDF_INLINE_MAX_BYTES || 6_000_000);
+  if (bundle?.pdfKey && pdfInlineMode !== 'off') {
+    const wantPdf =
+      pdfInlineMode === 'always' ||
+      !retrieved ||
+      !hasStrongCurriculumCoverage(retrieved) ||
+      (typeof lessonIndex === 'number' && lessonIndex > 0);
+    if (wantPdf) {
+      try {
+        const pdfObj = await c.env.LESSONS_BUCKET.get(bundle.pdfKey);
+        if (pdfObj && pdfObj.size <= pdfMaxBytes) {
+          const pdfBytes = new Uint8Array(await pdfObj.arrayBuffer());
+          documentDataUrl = `data:application/pdf;base64,${bytesToBase64(pdfBytes)}`;
+        }
+      } catch {
+        /* PDF is optional grounding; md/csv still answer. */
+      }
+    }
+  }
+  /* Selective visual retrieval: attach the matched page image(s) only when
+     the question is visual or the text evidence is weak. */
+  const extraImages: string[] = [];
+  const visualQuestion =
+    /(رسم|شكل|مخطط|صور|تجرب|جدول|معادل|هندس|مثلث|دائر|مربع|مستطيل|كسر|ساع|خريط|محاك)/.test(
+      rawMessage,
+    );
+  if (bundle && (visualQuestion || evidenceConfidence(evidence) !== 'strong')) {
+    const seenImages = new Set<string>();
+    for (const item of evidence) {
+      if (!item.imagePath) continue;
+      const key = imageR2KeyForLesson(bundle.entry, item.imagePath);
+      if (!key || seenImages.has(key)) continue;
+      seenImages.add(key);
+      if (extraImages.length >= 2) break;
+      try {
+        const obj = await c.env.LESSONS_BUCKET.get(key);
+        if (!obj || obj.size > 1_500_000) continue;
+        const mime = obj.httpMetadata?.contentType || 'image/jpeg';
+        const b64 = bytesToBase64(new Uint8Array(await obj.arrayBuffer()));
+        extraImages.push(`data:${mime};base64,${b64}`);
+      } catch {
+        /* page image is optional grounding */
+      }
+    }
+  }
+
+  console.log(
+    JSON.stringify({
+      event: 'tutor_sources',
+      pdfAttached: Boolean(documentDataUrl),
+      pdfKey: bundle?.pdfKey || null,
+      mdChars: bundle?.markdownText.length || 0,
+      csvChars: bundle?.csvText.length || 0,
+      mdMatches: retrieved?.matched?.length || 0,
+      lessonIndex: lessonIndex || null,
+      evidence: evidence.length,
+      pageImages: extraImages.length,
+    }),
+  );
+
+  const session = await ensureSession(c.env.DB, {
+    sessionId: sessionIdHint,
+    studentId: student?.id ?? null,
+    level: effectiveLevel,
+    grade: effectiveGrade,
+    subject: bundle?.pack.label?.subject || subject,
+    subjectPath: bundle?.entry.subjectPath || subjectPath,
+    lessonIndex: typeof lessonIndex === 'number' && lessonIndex > 0 ? lessonIndex : undefined,
+    lessonTopic: topic || undefined,
+    mode,
+    lang,
+    title: topic || rawMessage.slice(0, 60),
+  });
+
+  /* Bind pack to the durable session id for the next turns in this chat. */
+  if (bundle && session.id && session.id !== sessionIdHint) {
+    await loadSubjectBundle(c.env, bundle.entry, {
+      sessionId: session.id,
+      grade: effectiveGrade,
+      subject: bundle.pack.label?.subject || subject,
+      resolvePdf: false,
+    });
+  }
+
+  const history = await getRecentMessages(c.env.DB, session.id, 3);
+  const progressRows = student?.id
+    ? await getStudentProgressSummary(c.env.DB, student.id, 8)
+    : [];
+  const pupil: PupilSnapshot = {
+    level: effectiveLevel,
+    grade: effectiveGrade,
+    stage: effectiveStage,
+    className: effectiveClass,
+    preferredLang: student?.preferred_lang || lang,
+    recentLessons: progressRows
+      .map((row) => String(row.lesson_page_name || row.topic || '').trim())
+      .filter(Boolean),
+  };
+
+  await addMessage(c.env.DB, {
+    sessionId: session.id,
+    role: 'user',
+    content: rawMessage,
+    metadata: {
+      topic: topic || null,
+      hasImage: Boolean(imageDataUrl),
+      fileName: fileName || null,
+      subjectPath: bundle?.entry.subjectPath || null,
+    },
+  });
+
+  if (sse) await sse('meta', { ok: true, sessionId: session.id });
+
+  /* Programmatic grounding gate: with no evidence at all, refuse directly
+     instead of asking the model (the prompt is not the only guarantee). */
+  const noEvidence =
+    !evidence.length && !(retrieved?.matched?.length) && !documentDataUrl;
+  const looksLikeQuestion =
+    /[؟?]|(^|\s)(ما|ماذا|لماذا|كيف|كم|اين|أين|متى|من|هل|شنو|شلون|ليش|وين|شكد|احسب|حل|اشرح|عرف|قارن|اذكر|عدد|بين|اثبت|فسر)(\s|$)/.test(
+      rawMessage,
+    );
+  if (noEvidence && looksLikeQuestion) {
+    const ar = lang === 'ar';
+    const refusal: TutorResponsePayload = {
+      title: topic || (ar ? 'لا يوجد مصدر كافٍ' : 'Not enough source material'),
+      reply: ar
+        ? 'لم أجد معلومات كافية حول هذا الموضوع في الكتاب العراقي المحدد، لذلك لا أستطيع تقديم إجابة مؤكدة من المنهج.'
+        : 'I could not find enough information about this topic in the selected Iraqi textbook, so I cannot give a confirmed answer from the curriculum.',
+      introSpeech: ar
+        ? 'تحققت من كتابك، ولا يوجد نص كافٍ لهذا السؤال.'
+        : 'I checked your book and there is not enough text for this question.',
+      steps: ar
+        ? ['اختر الدرس من فهرس الكتاب', 'أعد صياغة السؤال باسم الدرس']
+        : ['Pick the lesson from the book index', 'Rephrase using the lesson name'],
+      blocks: [
+        {
+          type: 'heading',
+          column: 1,
+          order: 1,
+          text: ar ? 'لا يوجد مصدر كافٍ في المنهج' : 'No enough curriculum source',
+          speech: ar ? 'لا يوجد مصدر كافٍ لهذا السؤال في كتابك.' : 'There is not enough source for this question.',
+        },
+      ],
+    };
+    await addMessage(c.env.DB, {
+      sessionId: session.id,
+      role: 'assistant',
+      content: refusal.reply,
+      steps: refusal.steps,
+      metadata: { refused: true, title: refusal.title, source: null },
+    });
+    const payload = { ok: true, sessionId: session.id, model: 'none', refused: true, ...refusal };
+    if (sse) await sse('done', payload);
+    return { status: 200, payload };
+  }
+
+  const optimized = buildOptimizedTutorPrompt({
+    lang,
+    mode,
+    userMessage: rawMessage,
+    topic,
+    level: effectiveLevel,
+    grade: effectiveGrade,
+    bundle,
+    retrieved,
+    vectorChunks: useVectors ? strongVectors : [],
+    history,
+    fileName,
+    fileText,
+    hasImage: Boolean(imageDataUrl),
+    pupil,
+    lessonIndex: typeof lessonIndex === 'number' && lessonIndex > 0 ? lessonIndex : undefined,
+    lessonTopic: topic || undefined,
+    hasPdfDocument: Boolean(documentDataUrl),
+    evidence,
+    queryCanonical: queryUnderstanding.canonical,
+  });
+
+  mark('prompt_build');
+
+  const modelPreference = routeModelsForQuestion(c.env, {
+    question: rawMessage,
+    hasImage: Boolean(imageDataUrl),
+    hasPdf: Boolean(documentDataUrl),
+    mode,
+  });
+
+  const geminiStartedAt = Date.now();
+  const heartbeat = sse
+    ? setInterval(() => {
+        void sse('status', {
+          phase: 'generating',
+          elapsedMs: Date.now() - geminiStartedAt,
+        });
+      }, 8000)
+    : null;
+  let completion;
+  try {
+    if (sse) await sse('status', { phase: 'generating' });
+    let lastReply = '';
+    let flushChain: Promise<void> = Promise.resolve();
+    completion = await callGeminiCached(
+      c.env,
+      {
+        systemPrompt: optimized.systemPrompt,
+        userTextPrompt: optimized.userTextPrompt,
+        imageDataUrl,
+        documentDataUrl,
+        extraImages,
+        maxTokens: mode === 'quick' ? 1200 : 2600,
+        groundedCurriculum: true,
+        stream: true,
+        modelPreference,
+        onChunk: (delta, fullSoFar) => {
+          if (!sse) return;
+          flushChain = flushChain.then(async () => {
+            await sse('delta', { text: delta });
+            const reply = extractPartialJsonString(fullSoFar, 'reply');
+            if (reply != null && reply !== lastReply) {
+              lastReply = reply;
+              await sse('reply', { text: reply });
+            }
+          });
+        },
+      },
+      {
+        endpoint,
+        sessionId: session.id,
+        subjectPath: bundle?.entry.subjectPath || null,
+        accountId: account.id,
+      },
+    );
+    await flushChain;
+  } catch (err) {
+    await logAiUsage(c.env.DB, {
+      sessionId: session.id,
+      endpoint,
+      subjectPath:
+        bundle?.entry.subjectPath ||
+        (useVectors ? strongVectors[0]?.subjectPath || null : null),
+      model: c.env.GEMINI_MODEL || 'unknown',
+      latencyMs: Date.now() - geminiStartedAt,
+      status: 'error',
+      stages: { ...stages, gemini: Date.now() - geminiStartedAt },
+    });
+    const payload = {
+      ok: false,
+      sessionId: session.id,
+      error: err instanceof Error ? err.message : 'AI provider error.',
+    };
+    if (sse) await sse('error', payload);
+    return { status: 502, payload };
+  } finally {
+    if (heartbeat) clearInterval(heartbeat);
+  }
+  mark('gemini');
+  stages.total = Date.now() - startedAt;
+
+  /* Charge the account's quota only after a real model call. */
+  await reconcileAiTokens(
+    c.env.DB,
+    account.id,
+    mode === 'quick' ? 1200 : 2600,
+    completion.promptTokens + completion.completionTokens,
+  );
+
+  const parsed: TutorResponsePayload = parseTutorModelOutput(
+    completion.content,
+    topic || bundle?.pack.label?.subject || rawMessage.slice(0, 48),
+    lang,
+  );
+
+  const resolvedSubjectPath =
+    bundle?.entry.subjectPath ||
+    (useVectors ? strongVectors[0]?.subjectPath || '' : '');
+
+  // Attach verified R2/Vectorize source metadata (lesson images + PDF URL)
+  if (bundle && (retrieved || useVectors || evidence.length)) {
+    const evidenceSources = evidence
+      .filter((e) => e.lessonTitle)
+      .map((e, i) => {
+        const imgKey = e.imagePath ? imageR2KeyForLesson(bundle.entry, e.imagePath) : undefined;
+        return {
+          index: i + 1,
+          lessonPageName: e.lessonTitle,
+          sourcePdfPage: e.page,
+          imagePath: e.imagePath,
+          imageUrl: imgKey ? buildImageApiUrl(imgKey) : undefined,
+          bookDisplayName: bundle.pack.sourceDependencies?.books?.[0]?.markdownFile?.replace(
+            /\.md$/,
+            '',
+          ),
+          score: e.finalScore,
+        };
+      });
+    const matchedSources = evidenceSources.length
+      ? evidenceSources
+      : retrieved?.matched?.length
+        ? toMatchedSources(bundle, retrieved)
+        : strongVectors.slice(0, 3).map((v) => ({
+          index: v.chunkIndex,
+          lessonPageName: v.filePath.split('/').pop()?.replace(/\.md$/i, '') || v.subject,
+          bookDisplayName: bundle.pack.sourceDependencies?.books?.[0]?.markdownFile?.replace(
+            /\.md$/,
+            '',
+          ),
+          score: Number(v.score.toFixed(2)),
+        }));
+    parsed.source = {
+      subjectPath: bundle.entry.subjectPath,
+      stage: bundle.pack.label?.stage || '',
+      className: bundle.pack.label?.className || '',
+      subject: bundle.pack.label?.subject || '',
+      bookDisplayName: bundle.pack.sourceDependencies?.books?.[0]?.markdownFile?.replace(/\.md$/, ''),
+      pdfKey: bundle.pdfKey || undefined,
+      pdfUrl: bundle.pdfKey ? buildPdfApiUrl(bundle.pdfKey) : undefined,
+      matchedLessons: matchedSources,
+    };
+
+    // Ensure at least one block carries a valid matched image_key if none set
+    if (matchedSources[0]?.imagePath && !parsed.blocks.some((b) => b.image_key)) {
+      parsed.blocks[0].image_key = matchedSources[0].imagePath;
+    }
+
+    if (isLessonStart || matchedSources.length > 0) {
+      await recordLessonProgress(c.env.DB, {
+        studentId: student?.id ?? null,
+        sessionId: session.id,
+        subjectPath: bundle.entry.subjectPath,
+        topic: topic || rawMessage.slice(0, 100),
+        lessonPageName: matchedSources[0]?.lessonPageName,
+        imageKey: matchedSources[0]?.imagePath,
+        lang,
+      });
+    }
+  } else if (useVectors && strongVectors[0]) {
+    const topVec = strongVectors[0];
+    parsed.source = {
+      subjectPath: topVec.subjectPath,
+      stage: topVec.stage,
+      className: topVec.className,
+      subject: topVec.subject,
+      matchedLessons: strongVectors.slice(0, 3).map((v) => ({
+        index: v.chunkIndex,
+        lessonPageName: v.filePath.split('/').pop()?.replace(/\.md$/i, '') || v.subject,
+        score: Number(v.score.toFixed(2)),
+      })),
+    };
+  }
+
+  /* The AI explanatory image is generated after the answer is sent:
+     the client requests /api/illustration with illustration_prompt, so the
+     reply is never blocked by image generation. */
+
+  await Promise.all([
+    updateSessionTitle(c.env.DB, session.id, parsed.title),
+    addMessage(c.env.DB, {
+      sessionId: session.id,
+      role: 'assistant',
+      content: parsed.reply,
+      steps: parsed.steps,
+      metadata: {
+        title: parsed.title,
+        introSpeech: parsed.introSpeech,
+        blocks: parsed.blocks,
+        implicit_question: parsed.implicit_question,
+        implicit_answer: parsed.implicit_answer,
+        illustration_prompt: parsed.illustration_prompt,
+        illustrationUrl: parsed.illustrationUrl,
+        source: parsed.source,
+        model: completion.model,
+      },
+    }),
+    logAiUsage(c.env.DB, {
+      sessionId: session.id,
+      endpoint,
+      subjectPath: resolvedSubjectPath || null,
+      model: completion.model,
+      promptTokens: completion.promptTokens,
+      completionTokens: completion.completionTokens,
+      latencyMs: completion.latencyMs,
+      status: 'ok',
+      stages,
+    }),
+  ]);
+
+  c.executionCtx.waitUntil(
+    emitFrontendWebhook(c.env, 'tutor.turn_completed', {
+      sessionId: session.id,
+      endpoint,
+      subjectPath: bundle?.entry.subjectPath || null,
+      model: completion.model,
+      latencyMs: completion.latencyMs,
+    }),
+  );
+
+  const payload = {
+    ok: true,
+    sessionId: session.id,
+    model: completion.model,
+    timing: stages,
+    usage: {
+      promptTokens: completion.promptTokens,
+      completionTokens: completion.completionTokens,
+      latencyMs: completion.latencyMs,
+    },
+    ...parsed,
+  };
+  if (sse) await sse('timing', stages);
+  if (sse) await sse('done', payload);
+  return { status: 200, payload };
+}
+
+function tutorStreamOrJson(
+  c: Context<{ Bindings: Env }>,
+  endpoint: string,
+  body: Record<string, unknown>,
+  isLessonStart: boolean,
+): Response | Promise<Response> {
+  if (!clientWantsStream(c.req.header('accept'), body)) {
+    return executeTutorTurn(c, endpoint, body, isLessonStart).then((res) =>
+      c.json(res.payload, res.status as 200),
+    );
+  }
+  return createSseResponse(async (send) => {
+    await executeTutorTurn(c, endpoint, body, isLessonStart, send);
+  });
+}
+
+app.post('/api/chat', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+  return tutorStreamOrJson(c, '/api/chat', body, false);
+});
+
+app.post('/api/tutor/ask', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+  return tutorStreamOrJson(c, '/api/tutor/ask', body, false);
+});
+
+app.post('/api/lesson', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+  return tutorStreamOrJson(c, '/api/lesson', body, true);
+});
+
+app.post('/api/tutor/start', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+  return tutorStreamOrJson(c, '/api/tutor/start', body, true);
+});
+
+/* ---------------- Practice / Quiz Mode ---------------- */
+async function handlePractice(
+  c: Context<{ Bindings: Env }>,
+  body: Record<string, unknown>,
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  await ensureSchema(c.env.DB);
+  const action = body.action === 'check' ? 'check' : 'generate';
+  const lang = typeof body.lang === 'string' && body.lang.trim() ? body.lang.trim() : 'ar';
+  /* Same rule as the tutor pipeline: the signed-in account owns the data. */
+  const account = await currentAccount(c);
+  const email = account
+    ? account.email
+    : typeof body.email === 'string'
+      ? body.email.trim()
+      : '';
+  const level = typeof body.level === 'string' ? body.level.trim() : '';
+  const grade = typeof body.grade === 'string' ? body.grade.trim() : '';
+  const className = typeof body.className === 'string' ? body.className.trim() : '';
+  const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+  let subjectPath = typeof body.subjectPath === 'string' ? body.subjectPath.trim() : '';
+  const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+  const count = Math.min(5, Math.max(1, Number(body.count || 3)));
+
+  const student = email ? await getStudentByEmail(c.env.DB, email) : null;
+  const effectiveLevel = account?.level || level || student?.level || undefined;
+  const effectiveStage = account?.locked_stage || undefined;
+  const effectiveClass = account?.locked_class || className || student?.class_name || undefined;
+
+  if (account) {
+    const quota = await reserveAiQuota(c.env.DB, account.id, {
+    ip: clientIp(c),
+    estimatedTokens: mode === 'quick' ? 1200 : 2600,
+  });
+    if (!quota.allowed) {
+      return {
+        status: 429,
+        payload: {
+          ok: false,
+          quota: true,
+          error: 'AI usage limit reached for this account. Please try again later.',
+          retryAfterSeconds: quota.retryAfterSeconds,
+        },
+      };
+    }
+  }
+  let sessionIdHint =
+    typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined;
+  /* Same ownership rule as the tutor turn: never log attempts against a
+     session that belongs to another account. */
+  if (sessionIdHint) {
+    const hinted = (await getSessionWithMessages(c.env.DB, sessionIdHint)).session;
+    if (!hinted || !student?.id || hinted.student_id !== student.id) sessionIdHint = undefined;
+  }
+
+  if (subjectPath && account?.locked_stage && account?.locked_class) {
+    const access = {
+      allowed: true as const,
+      stage: account.locked_stage,
+      className: account.locked_class,
+    };
+    if (!canReadSubjectPath(subjectPath, access)) {
+      subjectPath = '';
+    }
+  }
+
+  const entry = await resolveSubjectEntry(c.env, {
+    subjectPath: subjectPath || undefined,
+    stage: effectiveStage,
+    level: effectiveLevel,
+    grade: grade || student?.grade || undefined,
+    className: effectiveClass,
+    subject: subject || undefined,
+    queryText: topic || (typeof body.question === 'string' ? body.question : ''),
+  });
+
+  const bundle = entry
+    ? await loadSubjectBundle(c.env, entry, {
+        sessionId: sessionIdHint,
+        grade: grade || student?.grade || undefined,
+        subject: subject || undefined,
+        resolvePdf: false,
+      })
+    : null;
+  const retrieved = bundle
+    ? retrieveRelevantLessons(
+        bundle,
+        topic || (typeof body.question === 'string' ? body.question : ''),
+        undefined,
+        3,
+      )
+    : null;
+
+  let practiceVectors: Awaited<ReturnType<typeof queryCurriculumVectors>> = [];
+  try {
+    practiceVectors = await queryCurriculumVectors(c.env, {
+      query: expandStudentQuery(
+        topic || (typeof body.question === 'string' ? body.question : '') || bundle?.pack.label?.subject || '',
+      ).expanded,
+      subjectPath: bundle?.entry.subjectPath || subjectPath || null,
+      stage: effectiveStage || null,
+      className: effectiveClass || null,
+      subject: subject || bundle?.pack.label?.subject || null,
+      topK: 6,
+    });
+  } catch (err) {
+    console.error('Practice Vectorize query failed:', err instanceof Error ? err.message : err);
+  }
+
+  const practiceProgress = student?.id
+    ? await getStudentProgressSummary(c.env.DB, student.id, 8)
+    : [];
+  const clientExpected =
+    typeof body.expectedAnswer === 'string' ? body.expectedAnswer.trim() : '';
+  const serverEvidenceText = normalizeText(
+    [
+      ...((retrieved?.matched || []).map((m) => `${m.lesson.lessonPageName} ${m.markdownBody}`)),
+      ...practiceVectors.map((v) => v.text),
+    ].join('\n'),
+  );
+  /* Only an answer that the server can find in the retrieved book text counts. */
+  const trustedExpected =
+    clientExpected && serverEvidenceText.includes(normalizeText(clientExpected))
+      ? clientExpected
+      : undefined;
+
+  const prompt = buildPracticePrompt({
+    lang,
+    topic,
+    count,
+    bundle,
+    retrieved,
+    vectorChunks: practiceVectors.filter((c) => c.score >= VECTORIZE_MIN_SCORE),
+    action,
+    question: typeof body.question === 'string' ? body.question : undefined,
+    studentAnswer: typeof body.studentAnswer === 'string' ? body.studentAnswer : undefined,
+    studentSteps: Array.isArray(body.studentSteps)
+      ? body.studentSteps.map((s) => String(s)).slice(0, 20)
+      : undefined,
+    expectedAnswer: trustedExpected,
+    pupil: {
+      level: effectiveLevel,
+      grade: grade || student?.grade || undefined,
+      stage: effectiveStage,
+      className: effectiveClass,
+      preferredLang: student?.preferred_lang || lang,
+      recentLessons: practiceProgress
+        .map((row) => String(row.lesson_page_name || row.topic || '').trim())
+        .filter(Boolean),
+    },
+  });
+
+  const completion = await callGeminiCached(
+    c.env,
+    {
+      systemPrompt: prompt.systemPrompt,
+      userTextPrompt: prompt.userTextPrompt,
+      maxTokens: 1000,
+      groundedCurriculum: true,
+      stream: true,
+    },
+    {
+      endpoint: '/api/practice',
+      sessionId: sessionIdHint ?? null,
+      subjectPath: bundle?.entry.subjectPath || null,
+      accountId: account?.id ?? null,
+    },
+  );
+
+  const parsedRaw = parsePracticeModelOutput(completion.content, lang);
+  const parsed = action === 'check' ? sanitizePracticeCheck(parsedRaw) : parsedRaw;
+
+  if (account) {
+    await reconcileAiTokens(
+      c.env.DB,
+      account.id,
+      1000,
+      completion.promptTokens + completion.completionTokens,
+    );
+  }
+
+  if (action === 'check') {
+    await recordPracticeAttempt(c.env.DB, {
+      sessionId: sessionIdHint ?? null,
+      studentId: student?.id ?? null,
+      subjectPath: bundle?.entry.subjectPath || subjectPath,
+      question: typeof body.question === 'string' ? body.question : '',
+      studentAnswer: typeof body.studentAnswer === 'string' ? body.studentAnswer : '',
+      expectedAnswer: typeof body.expectedAnswer === 'string' ? body.expectedAnswer : '',
+      isCorrect: Boolean(parsed.isCorrect),
+      feedback: typeof parsed.feedback === 'string' ? parsed.feedback : '',
+    });
+  }
+
+  await logAiUsage(c.env.DB, {
+    sessionId: sessionIdHint ?? null,
+    endpoint: '/api/practice',
+    subjectPath: bundle?.entry.subjectPath || null,
+    model: completion.model,
+    promptTokens: completion.promptTokens,
+    completionTokens: completion.completionTokens,
+    latencyMs: completion.latencyMs,
+    status: 'ok',
+  });
+
+  return {
+    status: 200,
+    payload: {
+      ok: true,
+      action,
+      subjectPath: bundle?.entry.subjectPath || null,
+      model: completion.model,
+      ...parsed,
+    },
+  };
+}
+
+app.post('/api/practice', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+  const res = await handlePractice(c, body);
+  return c.json(res.payload, res.status as 200);
+});
+
+app.post('/api/tutor/practice', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
+  const res = await handlePractice(c, body);
+  return c.json(res.payload, res.status as 200);
+});
+
+/* ---------------- Admin: curriculum reindex ----------------
+   Restores the documented job endpoint, but key-only: a pupil session can
+   never trigger embeddings. Requires BACKEND_API_KEY to be configured. */
+app.post(ADMIN_REINDEX_PATH, async (c) => {
+  const configured = Boolean((c.env.BACKEND_API_KEY || '').trim());
+  if (!hasAdminApiKey(c)) {
+    return c.json(
+      {
+        ok: false,
+        error: configured
+          ? 'Admin API key required.'
+          : 'Admin reindex is disabled: BACKEND_API_KEY is not configured.',
+      },
+      configured ? 403 : 503,
+    );
+  }
+
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const maxFilesRaw = Number(body.maxFiles ?? 0);
+  const maxFiles = Number.isFinite(maxFilesRaw) && maxFilesRaw > 0 ? Math.floor(maxFilesRaw) : 0;
+  const subjectPathPrefix =
+    typeof body.subjectPathPrefix === 'string' ? body.subjectPathPrefix.trim() : '';
+
+  await ensureSchema(c.env.DB);
+  const result = await indexCurriculumFromR2(c.env, {
+    maxFiles,
+    subjectPathPrefix: subjectPathPrefix || undefined,
+  });
+  return c.json({ ok: result.ok, ...result });
+});
+
+/* Restore the previous indexed version of one file (snapshot-based). */
+app.post(ADMIN_ROLLBACK_PATH, async (c) => {
+  const configured = Boolean((c.env.BACKEND_API_KEY || '').trim());
+  if (!hasAdminApiKey(c)) {
+    return c.json(
+      {
+        ok: false,
+        error: configured
+          ? 'Admin API key required.'
+          : 'Admin rollback is disabled: BACKEND_API_KEY is not configured.',
+      },
+      configured ? 403 : 503,
+    );
+  }
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const r2Key = typeof body.r2Key === 'string' ? body.r2Key.trim() : '';
+  if (!r2Key) return c.json({ ok: false, error: 'r2Key is required.' }, 400);
+  await ensureSchema(c.env.DB);
+  const result = await rollbackIndexedFile(c.env, r2Key);
+  return c.json(result, result.ok ? 200 : 400);
+});
+
+/**
+ * Data-retention sweep (daily cron): drops archived AI responses, cache
+ * index rows, expired sessions and stale throttle counters.
+ */
+async function runRetention(env: Env): Promise<{ r2Deleted: number; cacheRows: number }> {
+  const days = Math.max(1, Number(env.RETENTION_AI_RESPONSE_DAYS || 90));
+  const cutoff = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  let r2Deleted = 0;
+  if (env.AI_RESPONSES) {
+    /* Keys are ai-<kind>/[<account>/]<date>/…: purge every stale object,
+       including archived TTS audio and generated images. */
+    for (const prefix of ['ai-responses/', 'ai-audio/', 'ai-images/']) {
+      let cursor: string | undefined;
+      do {
+        const listed = await env.AI_RESPONSES.list({ prefix, cursor, limit: 1000 });
+        const stale = listed.objects
+          .filter((o) => {
+            const m = o.key.match(/\d{4}-\d{2}-\d{2}/);
+            return m ? m[0] < cutoff : false;
+          })
+          .map((o) => o.key);
+        if (stale.length) await env.AI_RESPONSES.delete(stale);
+        r2Deleted += stale.length;
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor);
+    }
+  }
+  let cacheRows = 0;
+  if (env.DB) {
+    const res = await env.DB.prepare(
+      "DELETE FROM ai_response_cache WHERE created_at < datetime('now', ?)",
+    )
+      .bind(`-${days} days`)
+      .run();
+    cacheRows = Number(res.meta?.changes || 0);
+    await env.DB.prepare("DELETE FROM auth_sessions WHERE expires_at <= datetime('now')").run();
+    await env.DB.prepare("DELETE FROM auth_throttle WHERE updated_at < datetime('now','-2 days')").run();
+    /* Chat history retention (configurable, default one year). */
+    const chatDays = Math.max(30, Number(env.RETENTION_CHAT_DAYS || 365));
+    await env.DB.prepare(
+      "DELETE FROM messages WHERE session_id IN (SELECT id FROM sessions WHERE updated_at < datetime('now', ?))",
+    )
+      .bind(`-${chatDays} days`)
+      .run();
+    await env.DB.prepare("DELETE FROM sessions WHERE updated_at < datetime('now', ?)")
+      .bind(`-${chatDays} days`)
+      .run();
+  }
+  return { r2Deleted, cacheRows };
+}
+
+export default {
+  fetch: app.fetch,
+  scheduled: async (_event: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    ctx.waitUntil(
+      runRetention(env).then((r) =>
+        console.log(JSON.stringify({ event: 'retention_done', ...r })),
+      ),
+    );
+  },
+} satisfies ExportedHandler<Env>;
