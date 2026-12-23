@@ -5,11 +5,12 @@
   "description": "Lysna frontend Worker — static site + API proxy to ai-teacher-backend",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "deploy:dry": "wrangler deploy --dry-run",
+    "dev": "npm run vendor:katex && wrangler dev",
+    "deploy": "npm run vendor:katex && wrangler deploy",
+    "deploy:dry": "npm run vendor:katex && wrangler deploy --dry-run",
     "types": "wrangler types",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "vendor:katex": "node -e \"const fs=require('node:fs');fs.mkdirSync('site/vendor/katex',{recursive:true});for(const f of ['katex.min.js','katex.min.css','fonts'])fs.cpSync('node_modules/katex/dist/'+f,'site/vendor/katex/'+f,{recursive:true})\""
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20251210.0",
