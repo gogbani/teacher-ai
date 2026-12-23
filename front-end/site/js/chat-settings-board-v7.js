@@ -1513,7 +1513,8 @@
     if (!cue) {
       setNarrationState(fallbackReason || (narrationHasSpeech ? 'done' : 'idle'));
       startWritingFollowLoop();
-      drainBoardQuestions();
+      boardExplanationActive = false;
+      scheduleBoardDrain();
       return;
     }
     var entry = writing[cue.entry];
@@ -1659,6 +1660,7 @@
     resetInkPlayback();
   }
   function resetInkPlayback() {
+    boardExplanationActive = true;
     cancelNarrationUtterance();
     cueClock = null;
     narrationIndex = cueOffset = 0;
@@ -2125,16 +2127,25 @@
   var wbSendStatus = document.getElementById('wbSendStatus');
   var followUp = null;
   var boardQuestions = [];
+  var boardExplanationActive = false;
+  var boardDrainTimer = null;
+  function scheduleBoardDrain() {
+    if (boardDrainTimer !== null || !boardQuestions.length) return;
+    boardDrainTimer = setTimeout(function () {
+      boardDrainTimer = null;
+      drainBoardQuestions();
+    }, 0);
+  }
   var boardQueueBlocked = false;
   function drainBoardQuestions() {
-    if (!boardQuestions.length || boardQueueBlocked || followUp || sheet.hidden || wbPaused || boardIsWriting() || narrationAudioToken || narrationUtterance || cueClock) return;
+    if (!boardQuestions.length || boardQueueBlocked || followUp || sheet.hidden || wbPaused || boardExplanationActive || boardIsWriting() || narrationAudioToken || narrationUtterance || cueClock) return;
     var next = boardQuestions[0];
     if (next.token !== boardSessionToken) { boardQuestions = []; return; }
     sendBoardQuestion(next);
   }
   function paintFollowUp(state) {
     wbSendStatus.hidden = !state && !boardQuestions.length;
-    wbSendStatus.dataset.state = state === 'loading' || state === 'slow' ? 'pending' : (state ? 'error' : '');
+    wbSendStatus.dataset.state = state === 'loading' || state === 'slow' || (!state && boardQuestions.length) ? 'pending' : (state ? 'error' : '');
     wbSendStatus.textContent = state ? pick(boardStartMessages[state]) : (boardQuestions.length ? narrationCopy('أسئلة بالانتظار: ', 'Questions queued: ', 'Wartende Fragen: ') + boardQuestions.length : '');
     sheet.classList.toggle('is-awaiting-answer', !!followUp);
     wbChatInput.readOnly = false;
@@ -2143,6 +2154,9 @@
   }
   function resetFollowUp() {
     boardQuestions = [];
+    boardExplanationActive = false;
+    if (boardDrainTimer !== null) clearTimeout(boardDrainTimer);
+    boardDrainTimer = null;
     boardQueueBlocked = false;
     if (followUp) {
       var pending = followUp;
@@ -2170,7 +2184,7 @@
     boardQuestions.push({ question: question, attachment: attachment, token: boardSessionToken });
     boardQueueBlocked = false;
     if (!followUp) paintFollowUp(null);
-    drainBoardQuestions();
+    scheduleBoardDrain();
     return true;
   }
   function sendBoardQuestion(item) {
@@ -2205,12 +2219,12 @@
         clearTimeout(pending.deadline);
         if (ok) { boardQuestions.shift(); } else { boardQueueBlocked = true; }
         paintFollowUp(ok ? null : (res && res.data && res.data.signIn ? 'auth' : 'error'));
-        if (ok) drainBoardQuestions();
+        if (ok) scheduleBoardDrain();
       }
     });
   }
   wbChatSendBtn.addEventListener('click', wbChatSendNow);
-  wbChatInput.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { wbChatSendNow(); } });
+  wbChatInput.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); wbChatSendNow(); } });
   wbChatInput.addEventListener('input', function () { if (!followUp && !wbSendStatus.hidden) { paintFollowUp(null); } });
   var PAUSE_SVG = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none"><path d="M9 5.5v13M15 5.5v13" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
   var PLAY_SVG = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none"><path d="M8.5 5.5v13l10-6.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
@@ -2228,6 +2242,7 @@
     } else { syncNarrationButton(); }
   }
   wbPauseBtn.addEventListener('click', function() {
+    if (followUp) return;
     if (fallbackReason || !boardIsWriting()) {
       setBoardPaused(false);
       resetInkPlayback();
