@@ -97,3 +97,11 @@ html[dir='rtl'] [data-ink='write']{clip-path:inset(-5px -8px -5px calc((1 - var(
 .ink-followup-note{border-top:1px dashed #bfa7d8;padding-top:13px}
 .ink-followup-note .ink-copy{font-size:clamp(1.2rem,5.2vw,1.5rem);color:var(--ink-plum)}
 .ink-scene-question .sheet-tile{margin:9px auto 0;display:block;max-width:min(72%,265px)}
+
+/* Keep nested math runs inline; block layout inside superscripts breaks the equation baseline. */
+.ink-math-line{display:inline;white-space:nowrap}
+.ink-equation-copy > .ink-math-line{display:block;white-space:nowrap}
+.ink-equation-copy{max-width:100%;overflow-x:auto}
+.ink-math-line sup,.ink-math-line sub{display:inline;line-height:0;font-size:.7em}
+.ink-math-num,.ink-math-den{white-space:nowrap;text-align:center;align-self:stretch}
+.ink-math-radicand{white-space:nowrap}
