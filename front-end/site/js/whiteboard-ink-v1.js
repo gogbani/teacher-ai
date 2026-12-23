@@ -219,24 +219,10 @@
     return figure;
   }
   function diagramFallback(figure, labels) {
-    var pts = labels.filter(Boolean).slice(0, 6);
-    if (!pts.length) return figure;
-    var svg = canvas(360, 170, figure);
-    var n = pts.length, cx = 180, cy = 82;
-    var rx = n > 3 ? 122 : 104, ry = n > 3 ? 58 : 50;
-    var coords = pts.map(function (_, i) {
-      var a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
-      return [cx + rx * Math.cos(a), cy + ry * Math.sin(a)];
-    });
-    if (n >= 3) {
-      path(svg, coords.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' ') + ' Z', 'blue', 2.3);
-    }
-    coords.forEach(function (p, i) {
-      point(svg, p[0], p[1], i % 2 ? 'plum' : 'green');
-      var ox = p[0] - cx, oy = p[1] - cy;
-      var len = Math.sqrt(ox * ox + oy * oy) || 1;
-      label(svg, p[0] + (ox / len) * 24, p[1] + (oy / len) * 24 + 5, pts[i], '', 15);
-    });
+    var pts = labels.filter(Boolean);
+    var note = html('p', 'ink-copy', document.documentElement.dir === 'rtl' ? 'تعذر عرض المخطط بدقة.' : 'Diagram cannot be displayed accurately.');
+    figure.appendChild(beat(note, 'write', 1.2));
+    if (pts.length) figure.appendChild(beat(html('p', 'ink-copy', pts.join(' • ')), 'write', 1.8));
     return figure;
   }
   function tableRule(parent, inner) {
@@ -441,7 +427,7 @@
       if (window.katex && typeof window.katex.render === 'function' &&
           !/[\u0600-\u06ff]/.test(line) &&
           !/\b(?:sqrt|cbrt)\s*\(|√/.test(line) &&
-          !/\b[A-Za-z]{4,}\b/.test(line.replace(/\\[A-Za-z]+/g, '')) &&
+          (/\\[A-Za-z]+/.test(line) || !/\b[A-Za-z]{4,}\b/.test(line)) &&
           /[\\^_=+*/<>-]|[0-9]/.test(line)) {
         try {
           window.katex.render(line, target, {
@@ -563,7 +549,7 @@
     svg.setAttribute('preserveAspectRatio', 'none');
     if (blk.isFinal) path(svg, 'M8 27 Q178 21 352 27', 'marker', 2.2, 38);
     var p = beat(html('p', 'ink-equation-copy'), 'write', 3.2);
-    p.dir = /^[\s(]*[\u0620-\u064A\u066E-\u066F\u0671-\u06D3]/u.test(text) ? 'rtl' : 'ltr';
+    p.dir = 'ltr';
     appendMath(p, text);
     box.appendChild(p);
     path(svg, 'M23 46 Q150 48 239 45 T332 44', 'green', 1.7, 1.8);
@@ -632,6 +618,25 @@
     if (entries.length === notes && Array.isArray(data.steps)) data.steps.forEach(function (text) { add({ text: text }); });
     if (nodes.length) host.append.apply(host, nodes);
     formatMathEverywhere(host);
+    nodes.forEach(function (item) {
+      var p = item.querySelector('.ink-equation-copy');
+      if (!p) return;
+      var focus = item.querySelector('.ink-focus');
+      function fit() {
+        if (!p.isConnected) { if (observer) observer.disconnect(); return; }
+        p.style.fontSize = '';
+        var available = Math.max(0, focus.clientWidth - 24);
+        var natural = p.scrollWidth;
+        if (available && natural > available) {
+          var base = parseFloat(getComputedStyle(p).fontSize);
+          p.style.fontSize = Math.max(16, base * available / natural * .98) + 'px';
+        }
+      }
+      var observer = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+      if (observer) observer.observe(focus);
+      requestAnimationFrame(fit);
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+    });
     return entries;
   }
   function paint(entry, progress) {
@@ -643,6 +648,7 @@
       if (part.value === t) return;
       part.value = t;
       part.el.style.setProperty('--ink-p', t.toFixed(4));
+      if (part.el.dataset.ink === 'write') part.el.style.clipPath = t >= 1 ? 'none' : '';
     });
   }
   window.LysnaInk = { render: render, paint: paint };
