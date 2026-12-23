@@ -413,6 +413,20 @@
       var target = html('span', 'ink-math-line');
       target.dir = /[\u0620-\u064A]/.test(line) && !/[A-Za-z]/.test(line.replace(/\\[A-Za-z]+/g, '')) ? 'rtl' : 'ltr';
       host.appendChild(target);
+      // Use KaTeX for mathematical lines, retaining the existing Arabic and legacy renderer.
+      if (window.katex && typeof window.katex.render === 'function' &&
+          !/[\u0600-\u06ff]/.test(line) &&
+          !/\b(?:sqrt|cbrt)\s*\(|√/.test(line) &&
+          !/\b[A-Za-z]{4,}\b/.test(line.replace(/\\[A-Za-z]+/g, '')) &&
+          /[\\^_=+*/<>-]|[0-9]/.test(line)) {
+        try {
+          window.katex.render(line, target, {
+            displayMode: false, throwOnError: true, trust: false,
+            maxExpand: 100, maxSize: 10, strict: 'warn'
+          });
+          return;
+        } catch (_) { target.replaceChildren(); }
+      }
       var buf = '';
       function flush() {
         if (buf) { target.appendChild(document.createTextNode(buf)); buf = ''; }
@@ -537,7 +551,7 @@
     nodes.forEach(function (node) {
       var t = node.nodeValue || '';
       if (!(/[\\^_√]/.test(t) || /\b(?:sqrt|cbrt)\s*\(/i.test(t)) || !node.parentNode) return;
-      if (node.parentNode.closest && node.parentNode.closest('svg, .ink-math-line')) return;
+      if (node.parentNode.closest && node.parentNode.closest('svg, .ink-math-line, .katex')) return;
       var span = document.createElement('span');
       appendMath(span, t);
       node.parentNode.replaceChild(span, node);
