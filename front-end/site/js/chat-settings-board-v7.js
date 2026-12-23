@@ -555,6 +555,8 @@
     var typing = onBoard ? null : addTyping();
     var liveMsg = null;
     var liveBody = null;
+    var liveFrame = null;
+    var pendingReply = '';
     if (!window.LysnaApi || !window.LysnaApi.sendChat) {
       if (typing) { typing.remove(); }
       if (!onBoard) { addMsg('tutor', T('chat.reply1')); }
@@ -570,12 +572,29 @@
       liveBody.textContent = '';
     }
 
-    function paintLiveReply(replyText) {
+    function cancelLiveFrame() {
+      if (liveFrame !== null) {
+        window.cancelAnimationFrame(liveFrame);
+        liveFrame = null;
+      }
+    }
+
+    function paintLiveReply(replyText, immediate) {
       if (onBoard) return;
-      ensureLiveBubble();
-      var clean = sanitizeTutorText(replyText) || '';
-      if (liveBody) liveBody.textContent = clean;
-      scrollMsgs();
+      pendingReply = replyText;
+      function flush() {
+        liveFrame = null;
+        if (opts.signal && opts.signal.aborted) return;
+        var clean = sanitizeTutorText(pendingReply) || '';
+        if (!liveMsg && !clean && !immediate) return;
+        ensureLiveBubble();
+        if (liveBody && liveBody.textContent !== clean) {
+          liveBody.textContent = clean;
+          scrollMsgs();
+        }
+      }
+      if (immediate) { cancelLiveFrame(); flush(); }
+      else if (liveFrame === null) { liveFrame = window.requestAnimationFrame(flush); }
     }
 
     Promise.resolve().then(function () {
@@ -586,13 +605,10 @@
         onReply: function (ev) {
           if (onBoard && (boardToken !== boardSessionToken || (opts.signal && opts.signal.aborted))) return;
           if (ev && typeof ev.text === 'string') paintLiveReply(ev.text);
-        },
-        onDelta: function () {
-          /* reply events drive the bubble; deltas keep the connection warm */
-          if (!onBoard && !liveMsg) ensureLiveBubble();
         }
       });
     }).then(function (res) {
+      cancelLiveFrame();
       if (typing) { typing.remove(); typing = null; }
       /* An abandoned board response must not update the newly selected session. */
       if (onBoard && (boardToken !== boardSessionToken || (opts.signal && opts.signal.aborted))) { return; }
@@ -612,7 +628,7 @@
         /* Chat surface: finalize the live bubble with board reopen control. */
         var finalReply = res.data.reply || T('chat.sheetOpen');
         if (liveMsg) {
-          paintLiveReply(finalReply);
+          paintLiveReply(finalReply, true);
           if (sheetData && sheetData.source && sheetData.source.matchedLessons && sheetData.source.matchedLessons[0]) {
             var l = sheetData.source.matchedLessons[0];
             var meta = document.createElement('small');
@@ -645,6 +661,7 @@
       if (!onBoard && !liveMsg) { addMsg('tutor', errMsg); }
       showToast(errMsg);
     }).catch(function () {
+      cancelLiveFrame();
       if (typing) { typing.remove(); }
       if (onBoard && (boardToken !== boardSessionToken || (opts.signal && opts.signal.aborted))) { return; }
       if (opts.onComplete) { opts.onComplete(false); }
