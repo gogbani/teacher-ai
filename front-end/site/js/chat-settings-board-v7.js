@@ -531,6 +531,12 @@
 
   function dispatchAiChat(text, opts) {
     opts = opts || {};
+    if (!opts.queuedBoardDispatch && !sheet.hidden) {
+      if (enqueueBoardQuestion(text, {imageDataUrl: opts.imageDataUrl, fileName: opts.fileName, fileText: opts.fileText})) {
+        if (opts.onComplete) opts.onComplete(true);
+      } else if (opts.onComplete) opts.onComplete(false);
+      return;
+    }
     var onBoard = Boolean(opts.onBoard);
     var boardToken = boardSessionToken;
     var profile = getSignupProfile();
@@ -738,6 +744,10 @@
     }
 
     var promptLabel = text || (lang() === 'ar' ? 'حل المسألة في هذه الصورة' : 'Solve the problem in this image');
+    if (!sheet.hidden) {
+      if (enqueueBoardQuestion(promptLabel, {imageDataUrl: imgData, fileName: imgName})) clearPromptDraft();
+      return;
+    }
     if (isBoardSurface()) {
       boardStartPending = true;
       input.blur();
@@ -2055,7 +2065,7 @@
     if (img) { wbAttachPreview.src = img; } else { wbAttachPreview.removeAttribute('src'); }
     wbAttach.disabled = Boolean(followUp || attachmentLoading);
     wbAttachRemove.disabled = Boolean(followUp);
-    wbChatSendBtn.disabled = Boolean(followUp || attachmentLoading);
+    wbChatSendBtn.disabled = Boolean(attachmentLoading);
     wbAttach.setAttribute('aria-pressed', String(!!boardAttachment));
   }
   function clearBoardAttachment() {
@@ -2127,7 +2137,7 @@
     wbSendStatus.dataset.state = state === 'loading' || state === 'slow' ? 'pending' : (state ? 'error' : '');
     wbSendStatus.textContent = state ? pick(boardStartMessages[state]) : (boardQuestions.length ? narrationCopy('أسئلة بالانتظار: ', 'Questions queued: ', 'Wartende Fragen: ') + boardQuestions.length : '');
     sheet.classList.toggle('is-awaiting-answer', !!followUp);
-    wbChatInput.readOnly = Boolean(followUp);
+    wbChatInput.readOnly = false;
     paintBoardAttachment();
     wbMicBtn.disabled = Boolean(followUp);
   }
@@ -2146,17 +2156,22 @@
   function wbChatSendNow() {
     var text = wbChatInput.value.trim();
     var attachment = boardAttachment;
-    if ((!text && !attachment) || attachmentLoading || followUp || sheet.hidden) { return; }
+    if ((!text && !attachment) || attachmentLoading || sheet.hidden) { return; }
     var question = text || (attachment.imageDataUrl
       ? narrationCopy('اشرح لي ما في هذه الصورة.', 'Explain what is in this image.', 'Erkläre mir den Inhalt dieses Bildes.')
       : narrationCopy('اشرح لي محتوى هذا الملف.', 'Explain the contents of this file.', 'Erkläre mir den Inhalt dieser Datei.'));
-    if (boardQuestions.length >= 5) { showToast(narrationCopy('قائمة الانتظار ممتلئة.', 'Question queue is full.', 'Warteschlange ist voll.')); return; }
+    if (enqueueBoardQuestion(question, attachment)) {
+      wbChatInput.value = '';
+      clearBoardAttachment();
+    }
+  }
+  function enqueueBoardQuestion(question, attachment) {
+    if (boardQuestions.length >= 5) { showToast(narrationCopy('قائمة الانتظار ممتلئة.', 'Question queue is full.', 'Warteschlange ist voll.')); return false; }
     boardQuestions.push({ question: question, attachment: attachment, token: boardSessionToken });
-    wbChatInput.value = '';
-    clearBoardAttachment();
     boardQueueBlocked = false;
-    paintFollowUp(null);
+    if (!followUp) paintFollowUp(null);
     drainBoardQuestions();
+    return true;
   }
   function sendBoardQuestion(item) {
     var question = item.question, attachment = item.attachment;
@@ -2175,6 +2190,7 @@
       paintFollowUp('timeout');
     }, 90000);
     dispatchAiChat(question, {
+      queuedBoardDispatch: true,
       onBoard: true,
       appendToBoard: true,
       previewImgUrl: attachment && attachment.imageDataUrl,
