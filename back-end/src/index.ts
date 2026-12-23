@@ -1431,8 +1431,7 @@ async function executeTutorTurn(
     const wantPdf =
       pdfInlineMode === 'always' ||
       !retrieved ||
-      !hasStrongCurriculumCoverage(retrieved) ||
-      (typeof lessonIndex === 'number' && lessonIndex > 0);
+      !hasStrongCurriculumCoverage(retrieved);
     if (wantPdf) {
       try {
         const pdfObj = await c.env.LESSONS_BUCKET.get(bundle.pdfKey);
