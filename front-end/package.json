@@ -9,7 +9,8 @@
     "deploy": "wrangler deploy",
     "deploy:dry": "wrangler deploy --dry-run",
     "types": "wrangler types",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit && node --check site/js/chat-settings-board-v7.js && npm test",
+    "test": "node --test tests/chat-stream.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20251210.0",
