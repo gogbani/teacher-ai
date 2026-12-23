@@ -111,45 +111,46 @@
       }
       label(svg, 180, 139, labels[0], 'blue');
     } else if (kind === 'triangle') {
-      svg = canvas(360, 175, figure);
-      var a1 = ar ? ['ج','أ','ب'] : ['a','b','c'];
-      path(svg, 'M57 143 Q106 83 167 19', 'blue', 2.7);
-      label(svg, 60, 78, labels[1] || a1[1], 'blue');
-      path(svg, 'M167 19 Q235 80 303 143', 'gold', 2.7);
-      label(svg, 301, 78, labels[2] || a1[2], 'gold');
-      path(svg, 'M303 143 Q182 147 57 143', 'green', 2.7);
-      label(svg, 179, 169, labels[0] || a1[0], 'green');
+      var sides=values.map(Number);
+      if(sides.length!==3 || !sides.every(function(v){return Number.isFinite(v)&&v>0;}) || sides[0]+sides[1]<=sides[2] || sides[0]+sides[2]<=sides[1] || sides[1]+sides[2]<=sides[0]) return diagramFallback(figure,labels);
+      var base=sides[0], left=sides[1], right=sides[2], top=(left*left+base*base-right*right)/(2*base), height=Math.sqrt(Math.max(0,left*left-top*top));
+      var lo=Math.min(0,top), hi=Math.max(base,top), k=Math.min(240/(hi-lo),120/height), x0=60-lo*k, x1=x0+base*k, xt=x0+top*k, yt=150-height*k;
+      svg=canvas(360,190,figure);
+      path(svg,'M'+x0+' 150 L'+xt+' '+yt+' L'+x1+' 150 Z','blue',4);
+      label(svg,(x0+x1)/2,174,String(base),'green',15);
+      label(svg,(x0+xt)/2-15,(150+yt)/2,String(left),'blue',15);
+      label(svg,(x1+xt)/2+15,(150+yt)/2,String(right),'gold',15);
     } else if (kind === 'number_line') {
-      svg = canvas(360, 103, figure);
-      var pts = (labels.length ? labels : ['−2','−1','0','1','2']).slice(0, 9);
-      path(svg, 'M20 46 Q146 45 339 47 M28 39 L20 46 L28 53 M330 40 L339 47 L331 53', 'blue', 2.7);
-      pts.forEach(function (val, i) {
-        var x = pts.length > 1 ? 43 + i * 274 / (pts.length-1) : 180;
-        path(svg, 'M' + (x-1) + ' 38 Q' + (x+1) + ' 45 ' + x + ' 55', 'blue', .65);
-        label(svg, x, 79, val, 'green');
-      });
+      var pts=values.length?values.map(Number):labels.map(function(v){return Number(v.replace(/−/g,'-'));});
+      if(!pts.length || !pts.every(Number.isFinite))return diagramFallback(figure,labels);
+      pts=Array.from(new Set(pts)).sort(function(a,b){return a-b;});
+      var low=Math.min(0,pts[0]), high=Math.max(0,pts[pts.length-1]); if(low===high){low--;high++;}
+      svg=canvas(360,103,figure);
+      path(svg,'M20 46 H340 M28 39 L20 46 L28 53 M332 39 L340 46 L332 53','blue',2.7);
+      var prev=-100;
+      pts.forEach(function(v){var x=43+(v-low)/(high-low)*274;path(svg,'M'+x+' 38 V55','blue',.65);if(x-prev>=28){label(svg,x,79,String(v),'green',15);prev=x;}});
     } else if (kind === 'atom') {
-      svg = canvas(360, 165, figure);
-      var loop = 'M89 78 C88 45 273 45 271 78 C272 107 91 109 89 78 Z';
-      [0, 60, -60].forEach(function (rotation, i) {
-        var stroke = path(svg, loop, ['blue','plum','green'][i], 2.35);
-        stroke.setAttribute('transform', 'rotate(' + rotation + ' 180 78)');
-      });
-      point(svg, 180, 78, 'gold');
-      label(svg, 180, 160, labels[0] || words.nucleus, '');
+      var shells=values.map(Number);
+      if(!shells.length || !shells.every(function(v,i){return Number.isInteger(v)&&v>=0&&v<=Math.min(32,2*(i+1)*(i+1));}) || shells.length>4)return diagramFallback(figure,labels);
+      svg=canvas(360,280,figure);
+      point(svg,180,130,'gold');
+      shells.forEach(function(n,i){var radius=27+24*i;path(svg,'M'+(180-radius)+' 130 a'+radius+' '+radius+' 0 1 0 '+(2*radius)+' 0 a'+radius+' '+radius+' 0 1 0 '+(-2*radius)+' 0','blue',1.5,1.4);for(var j=0;j<n;j++){var angle=2*Math.PI*j/n;point(svg,180+radius*Math.cos(angle),130+radius*Math.sin(angle),'plum');}});
+      label(svg,180,265,(labels[0]||'')+' '+shells.join(' / '),'',16);
     } else if (kind === 'cell') {
-      svg = canvas(360, 175);
-      var membrane = 'M60 88 C55 38 122 13 185 15 C252 12 310 42 306 91 C311 141 243 167 178 164 C110 168 52 139 60 88 Z';
-      wash(svg, membrane, 'plum', .3);
-      path(svg, membrane, 'plum', 2.6);
-      var nucleus = 'M214 58 C240 52 264 68 262 90 C261 112 236 122 216 113 C196 105 191 70 214 58 Z';
-      wash(svg, nucleus, 'gold', .5);
-      path(svg, nucleus, 'gold', 1.4);
-      [[110,60],[136,120],[95,96],[150,70]].forEach(function (p) { point(svg, p[0], p[1], 'blue'); });
-      label(svg, 237, 90, labels[0] || words.nucleus, 'gold', 16);
-      if (labels[1]) label(svg, 110, 168, labels[1], 'blue', 16);
+      return diagramFallback(figure,labels);
+    } else if (kind === 'circuit') {
+      var nums=values.map(Number);
+      if(nums.length!==3||!nums.every(Number.isFinite)||nums[2]<=0||Math.abs(nums[0]-nums[1]*nums[2])>Math.max(.01,Math.abs(nums[0])*.02))return diagramFallback(figure,labels);
+      svg=canvas(360,210,figure);
+      path(svg,'M155 160 H55 V45 H130 M230 45 H305 V160 H205 M130 45 l10 -10 15 20 15 -20 15 20 15 -20 15 20 15 -10 M155 140 V180 M175 150 V170 M175 160 H205','blue',4);
+      label(svg,180,24,'R = '+nums[2]+' Ω','',16);label(svg,180,201,'V = '+nums[0]+' V','',16);label(svg,280,95,'I = '+nums[1]+' A','green',15);
+    } else if (kind === 'reaction' || kind === 'force' || kind === 'map' || kind === 'timeline') {
+      if(!labels.length)return diagramFallback(figure,labels);
+      svg=canvas(360,64*labels.length,figure);
+      labels.forEach(function(v,i){var y=64*i+5;path(svg,roughRect(30,y,300,40),'blue',1.4);label(svg,180,y+26,v,'',v.length>30?12:17);if(i<labels.length-1)path(svg,'M180 '+(y+42)+' v16 m-5 -5 l5 5 5 -5','plum',.5);});
     } else if (kind === 'pie_chart') {
-      var pie = values.map(Number).filter(function (v) { return Number.isFinite(v) && v >= 0; });
+      var pie = values.map(Number);
+      if(pie.length>6 || pie.length!==labels.length || !pie.every(function(v){return Number.isFinite(v)&&v>=0;}) || !pie.some(function(v){return v>0;}))return diagramFallback(figure,labels);
       if (pie.length < 2) {
         if (!title && !labels.some(Boolean)) return null;
         return diagramFallback(figure, labels);
@@ -158,12 +159,14 @@
       var cx = 118, cy = 80, rr = 52, angle = -Math.PI / 2, palette = ['blue', 'plum', 'green', 'gold'];
       svg = canvas(360, 170);
       pie.slice(0, 6).forEach(function (v, i) {
+        if(v===0)return;
         var a0 = angle, a1 = angle + (v / pieTotal) * Math.PI * 2;
         angle = a1;
         var large = a1 - a0 > Math.PI ? 1 : 0;
         var x0 = cx + rr * Math.cos(a0), y0 = cy + rr * Math.sin(a0);
         var x1 = cx + rr * Math.cos(a1), y1 = cy + rr * Math.sin(a1);
         var d = 'M' + cx + ' ' + cy + ' L' + x0 + ' ' + y0 + ' A' + rr + ' ' + rr + ' 0 ' + large + ' 1 ' + x1 + ' ' + y1 + ' Z';
+        if(v===pieTotal)d='M'+(cx-rr)+' '+cy+' a'+rr+' '+rr+' 0 1 0 '+(2*rr)+' 0 a'+rr+' '+rr+' 0 1 0 '+(-2*rr)+' 0 Z';
         wash(svg, d, palette[i % 4], .35);
         path(svg, d, palette[i % 4], 1.2, 1.9);
         if (labels[i]) {
@@ -209,7 +212,7 @@
         if(pairs.length>1)path(svg,pairs.map(function(p,i){return (i?'L':'M')+px(p[0])+' '+py(p[1]);}).join(' '),'blue',2.8);
         pairs.forEach(function(p){point(svg,px(p[0]),py(p[1]),'blue');});
       }
-    } else {
+    } else if (['bar','bar_chart','line','line_chart'].indexOf(kind)>=0) {
       var nums = values.slice(0, 8).map(function (v) { return v !== '' && v != null ? Number(v) : NaN; });
       if (!nums.length || nums.some(function (v) { return !Number.isFinite(v); })) return title || labels.some(Boolean) ? diagramFallback(figure, labels) : null;
       svg = canvas(360, 173, figure);
@@ -233,6 +236,7 @@
         label(svg, p[0], 162, labels[i], '', 14);
       });
     }
+    if (!svg) return diagramFallback(figure,labels);
     if (svg) { if (!svg.parentNode) figure.appendChild(svg); svg.classList.add('ink-figure-svg'); }
     var desc = [title].concat(labels, values.map(clean)).filter(Boolean).join('، ');
     if (desc) {
