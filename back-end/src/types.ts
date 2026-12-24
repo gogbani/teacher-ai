@@ -16,6 +16,7 @@ export interface Env {
   GEMINI_API_KEY?: string;
   GEMINI_BASE_URL?: string;
   GEMINI_MODEL?: string;
+  GEMINI_COMPLEX_MODEL?: string;
   GEMINI_FALLBACK_MODEL?: string;
   GEMINI_FALLBACK_MODELS?: string;
   /** Gemini Flash TTS model (default gemini-2.5-flash-preview-tts). */

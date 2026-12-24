@@ -54,6 +54,8 @@ GEMINI_BASE_URL = "https://gateway.ai.cloudflare.com/v1/f3017bb0e94c70ef25ac19cf
 # Optional gateway request hints (also set on the gateway object itself)
 AI_GATEWAY_CACHE_TTL = "0"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
+# Use the healthy primary for multimodal lessons with extra reasoning as needed.
+GEMINI_COMPLEX_MODEL = "gemini-3.5-flash-lite"
 GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest"
 GEMINI_FALLBACK_MODELS = "gemini-flash-latest"
 GEMINI_THINKING_LEVEL = "MINIMAL"

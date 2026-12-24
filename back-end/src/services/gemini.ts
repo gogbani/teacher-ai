@@ -67,11 +67,6 @@ export interface QuestionRouting {
   difficult?: boolean;
 }
 
-/**
- * Order model candidates by question difficulty: simple questions keep the
- * cheap primary model; long/multi-modal/math-heavy ones try the stronger
- * configured model first.
- */
 export function routeModelsForQuestion(env: Env, routing: QuestionRouting): string[] {
   const base = buildModelCandidates(env);
   const q = routing.question || '';
@@ -82,12 +77,23 @@ export function routeModelsForQuestion(env: Env, routing: QuestionRouting): stri
     routing.mode === 'homework' ||
     routing.mode === 'exam';
   if (!hard) return base;
+  // Explicit routing takes precedence over the legacy strong-model list.
+  const preferred=env.GEMINI_COMPLEX_MODEL?.trim();
+  if (preferred) return Array.from(new Set([preferred,...base]));
   const strong = [
     ...(env.GEMINI_FALLBACK_MODELS || '').split(',').map((s) => s.trim()),
     (env.GEMINI_FALLBACK_MODEL || '').trim(),
     ...base,
   ].filter(Boolean);
   return Array.from(new Set(strong));
+}
+
+// Only remember transient provider failures. Never put user data here.
+const coolingUntil = new Map<string,number>();
+function modelOrder(base:string, candidates:string[]) {
+  const now=Date.now();
+  const available=candidates.filter(m=>(coolingUntil.get(base+'|'+m) || 0)<=now);
+  return available.length ? available : candidates.slice(0,1);
 }
 
 function parseImageDataUrl(dataUrl: string): { mimeType: string; data: string } | null {
@@ -158,7 +164,7 @@ function buildRequestBody(
     extraImages?: string[];
     maxTokens?: number;
     temperature?: number;
-    reasoning?: 'LOW' | 'MEDIUM' | 'HIGH';
+    reasoning?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
     groundedCurriculum?: boolean;
   },
   options?: { omitThinking?: boolean },
@@ -375,7 +381,7 @@ export async function callGemini(
     extraImages?: string[];
     maxTokens?: number;
     temperature?: number;
-    reasoning?: 'LOW' | 'MEDIUM' | 'HIGH';
+    reasoning?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
     groundedCurriculum?: boolean;
     /** When true (default), use streamGenerateContent. */
     stream?: boolean;
@@ -401,7 +407,10 @@ export async function callGemini(
   const errors: string[] = [];
   const timeoutMs = requestTimeoutMs(env);
 
-  for (const model of candidates) {
+  const order=modelOrder(baseUrl,candidates);
+  const complex=params.reasoning==='HIGH' || params.reasoning==='MEDIUM';
+  for (const model of order) {
+    const healthKey=baseUrl+'|'+model;
     const attemptStartedAt = Date.now();
     const remaining=Math.min(timeoutMs,(params.deadline || (attemptStartedAt+timeoutMs))-attemptStartedAt);
     if(remaining<1000)break;
@@ -409,7 +418,10 @@ export async function callGemini(
     let emittedText = false;
     let firstTextMs: number | null = null;
     const timeout = setTimeout(() => controller.abort(), remaining);
-    const firstTextTimeout = useStream ? setTimeout(() => controller.abort(), Math.min(15000, remaining)) : undefined;
+    // Give complex reasoning and the last available route a longer first
+    // token window. A productive stream is subject only to the overall deadline.
+    const firstWindow = order.length===1 || model===order.at(-1) ? 15000 : complex ? 10000 : 6000;
+    const firstTextTimeout = useStream ? setTimeout(() => controller.abort(), Math.min(firstWindow, remaining)) : undefined;
 
     try {
       const headers = buildGeminiHeaders(env, apiKey, { stream: useStream, model });
@@ -444,6 +456,10 @@ export async function callGemini(
           );
           res = await sendFetch(true);
         } else {
+          if (res.status===429 || res.status>=500) {
+            const seconds=Number(res.headers.get('retry-after'));
+            coolingUntil.set(healthKey,Date.now()+1000*Math.min(120,Math.max(5,seconds || 30)));
+          }
           errors.push(`${model}: ${msg}`);
           console.error(
             JSON.stringify({
@@ -497,6 +513,7 @@ export async function callGemini(
           if (delta) {
             if (!emittedText) {
               emittedText = true;
+              coolingUntil.delete(healthKey);
               firstTextMs = Date.now() - attemptStartedAt;
               if (firstTextTimeout !== undefined) clearTimeout(firstTextTimeout);
             }
@@ -608,6 +625,7 @@ export async function callGemini(
         latencyMs,
       };
     } catch (err) {
+      if (controller.signal.aborted && !emittedText) coolingUntil.set(healthKey,Date.now()+20000);
       if (emittedText) return { content: '', model, finishReason: 'INTERRUPTED', promptTokens: 0, completionTokens: 0, latencyMs:Date.now()-startedAt };
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(`${model}: ${msg}`);

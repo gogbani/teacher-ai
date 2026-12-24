@@ -219,6 +219,8 @@ app.onError((err, c) => {
 
 /* ---------------- account & curriculum access helpers ---------------- */
 async function currentAccount(c: Context<{ Bindings: Env }>): Promise<AccountRecord | null> {
+  const authenticated=c.get('account' as never) as AccountRecord | undefined;
+  if (authenticated) return authenticated;
   const cookie = c.req.header('cookie');
   /* Real sessions first; local test sessions only when TEST_AUTH is on. */
   const accountId = (await readSession(c.env, cookie)) || (await readTestSession(c.env, cookie));
@@ -318,7 +320,7 @@ app.get('/api/health', async (c) => {
 
   return c.json({
     ok: dbOk && binding.ok && r2Ok,
-    tutorVersion: 'verified-lesson-v5',
+    tutorVersion: 'verified-lesson-v6',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -1175,6 +1177,32 @@ app.delete('/api/sessions/:id', async (c) => {
 });
 
 /* ---------------- Shared Tutor Execution Pipeline ---------------- */
+// Vectors can only rerank passages that already belong to the selected lesson.
+// If every passage fits in the prompt there is no remote ranking work to do.
+async function lessonEvidence(env:Env,bundle:Awaited<ReturnType<typeof loadSubjectBundle>>,
+  lessonIndex:number,query:string,stage:string,className:string,
+  timings?:Record<string,number>,sse?:SseSend) {
+  const options={bundle,lessonIndex,query,topK:6};
+  const local=buildRerankedEvidence(options);
+  if (timings) timings.vectorize=0;
+  const direct=local.filter(e=>e.kind==='lesson');
+  if (!direct.length || (local.length<options.topK && direct.every(e=>e.text.length<=1100))) return local;
+  if (sse) await sse('status',{phase:'vectorize_query'});
+  const start=Date.now();
+  try {
+    const hits=await queryCurriculumVectors(env,{
+      query,subjectPath:bundle.entry.subjectPath,stage,className,
+      subject:bundle.entry.subject,lessonTitle:direct[0].lessonTitle,topK:8
+    });
+    const vectorChunks=hits.filter(v=>v.score>=VECTORIZE_MIN_SCORE);
+    return vectorChunks.length ? buildRerankedEvidence({...options,vectorChunks}) : local;
+  } catch {
+    return local;
+  } finally {
+    if (timings) timings.vectorize=Date.now()-start;
+  }
+}
+
 async function executeTutorTurn(
   c: Context<{ Bindings: Env }>,
   endpoint: string,
@@ -1182,9 +1210,9 @@ async function executeTutorTurn(
   isLessonStart: boolean,
   sse?: SseSend,
 ): Promise<{ status: number; payload: Record<string, unknown> }> {
-  await ensureSchema(c.env.DB);
-  /* Per-stage latency measurement (logged with the usage row). */
+  /* Include cold schema setup in request timing. */
   const startedAt = Date.now();
+  await ensureSchema(c.env.DB);
   let stageMark = startedAt;
   const stages: Record<string, number> = {};
   const mark = (name: string) => {
@@ -1192,6 +1220,7 @@ async function executeTutorTurn(
     stages[name] = now - stageMark;
     stageMark = now;
   };
+  mark('schema');
   const lang = typeof body.lang === 'string' && body.lang.trim() ? body.lang.trim() : 'ar';
   const mode = normalizeTutorMode(body.mode);
   /* A signed-in account always wins over any email sent by the browser:
@@ -1395,13 +1424,14 @@ async function executeTutorTurn(
   }
   bundle=forLesson(bundle,chosen);
   topic = chosen.lessonPageName.normalize('NFKC');
-  const plan = await learningPlan(c.env.DB,student.id,entry.subjectPath,chosen.index,catalog.map(l=>l.index));
   const estimatedBudget = outputBudget + 6500;
-  /* Per-account AI quota (requests/minute, requests/day, tokens/day). */
-  const quota = await reserveAiQuota(c.env.DB, account.id, {
-    ip: clientIp(c),
-    estimatedTokens: estimatedBudget,
-  });
+  const [quota, plan, earlyHistory, progressRows] = await Promise.all([
+    reserveAiQuota(c.env.DB, account.id, {ip:clientIp(c), estimatedTokens:estimatedBudget}),
+    learningPlan(c.env.DB,student.id,entry.subjectPath,chosen.index,catalog.map(l=>l.index)),
+    existingSession && sessionIdHint ? getRecentMessages(c.env.DB,existingSession.id,30) : [],
+    getStudentProgressSummary(c.env.DB,student.id,8)
+  ]);
+  mark('prepare');
   if (!quota.allowed) {
     const payload = {
       ok: false,
@@ -1413,49 +1443,25 @@ async function executeTutorTurn(
     return { status: 429, payload };
   }
 
-  let vectorChunks: Awaited<ReturnType<typeof queryCurriculumVectors>> = [];
   /* Dialect + spelling tolerant query is used for retrieval only; the
      pupil's original wording is what gets shown to the model as their words. */
-  const earlyHistory = existingSession && sessionIdHint ? await getRecentMessages(c.env.DB, existingSession.id, 30) : [];
   const shortQuestion = rawMessage.normalize('NFKC').trim();
   const contextual = task.confused || task.intent === "continuation" || shortQuestion.length <= 100 && /^(?:ليش|لماذا|شلون|كيف|زين|يعني|كمل|اكمل|أكمل|ما فهمت|مفهمت|ما افتهمت|وضح|عيد|اشرحها|وهذا|وهذه|why|how|continue|explain again)(?:\s|[؟?!.،]|$)/iu.test(shortQuestion);
   const previousQuestion = contextual ? earlyHistory.filter(m => m.role === 'user').slice(-1)[0]?.content.slice(0, 350) || '' : '';
   const queryUnderstanding = expandStudentQuery([topic, rawMessage, previousQuestion].filter(Boolean).join(' '));
   const retrievalQuery = queryUnderstanding.expanded || `${topic} ${rawMessage}`.trim();
-  try {
-    if (sse) await sse('status', { phase: 'vectorize_query' });
-    // A semantic hit is only usable inside a lesson with real passages.
-    if (bundle.markdownChunks.some(c=>!c.chapter)) vectorChunks = await queryCurriculumVectors(c.env, {
-      query: retrievalQuery,
-      subjectPath: entry?.subjectPath || subjectPath || null,
-      stage: effectiveStage || null,
-      className: effectiveClass || null,
-      subject: entry.subject || null,
-      lessonTitle: topic || null,
-      topK: 8,
-    });
-  } catch (err) {
-    console.error('Vectorize query failed:', err instanceof Error ? err.message : err);
-    vectorChunks = [];
-  }
-  mark('vectorize');
-
-  /* Keep Vectorize hits and always load the matching R2 markdown/CSV pack. */
-  const strongVectors = vectorChunks.filter((c) => c.score >= VECTORIZE_MIN_SCORE);
-  const useVectors = strongVectors.length > 0;
-  mark('lesson_retrieval');
-
-  /* Hybrid evidence: semantic + Arabic keyword + reranking, page-linked. */
-  const evidence = buildRerankedEvidence({
-    query: retrievalQuery,
-    vectorChunks: strongVectors,
-    bundle,
-    lessonIndex: typeof lessonIndex === 'number' && lessonIndex > 0 ? lessonIndex : undefined,
-    topK: 6,
-  });
-  mark('rerank');
-
-  const sources = await lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64,rawMessage);
+  const evidence = await lessonEvidence(c.env,bundle,chosen.index,retrievalQuery,
+    effectiveStage,effectiveClass,stages,sse);
+  mark('retrieval');
+  // Session setup and textbook I/O are independent after the quota is granted.
+  const [sources, session] = await Promise.all([
+    lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64,rawMessage),
+    ensureSession(c.env.DB, {
+      sessionId:sessionIdHint, studentId:student.id, level:effectiveLevel, grade:effectiveGrade,
+      subject:bundle.pack.label?.subject || subject, subjectPath:entry.subjectPath,
+      lessonIndex:chosen.index, lessonTopic:topic, mode, lang, title:topic || rawMessage.slice(0,60)
+    })
+  ]);
   mark('source_pages');
   const { documentDataUrl, extraImages, passages, page } = sources;
 
@@ -1473,20 +1479,6 @@ async function executeTutorTurn(
     }),
   );
 
-  const session = await ensureSession(c.env.DB, {
-    sessionId: sessionIdHint,
-    studentId: student?.id ?? null,
-    level: effectiveLevel,
-    grade: effectiveGrade,
-    subject: bundle?.pack.label?.subject || subject,
-    subjectPath: bundle?.entry.subjectPath || subjectPath,
-    lessonIndex: typeof lessonIndex === 'number' && lessonIndex > 0 ? lessonIndex : undefined,
-    lessonTopic: topic || undefined,
-    mode,
-    lang,
-    title: topic || rawMessage.slice(0, 60),
-  });
-
   /* Bind pack to the durable session id for the next turns in this chat. */
   if (bundle && session.id && session.id !== sessionIdHint) {
     await loadSubjectBundle(c.env, bundle.entry, {
@@ -1498,9 +1490,6 @@ async function executeTutorTurn(
   }
 
   const history = earlyHistory;
-  const progressRows = student?.id
-    ? await getStudentProgressSummary(c.env.DB, student.id, 8)
-    : [];
   const pupil: PupilSnapshot = {
     level: effectiveLevel,
     grade: effectiveGrade,
@@ -1625,6 +1614,7 @@ async function executeTutorTurn(
         modelPreference,
       },
       {
+        waitUntil:job=>c.executionCtx.waitUntil(job),
         quality: { kind:'tutor', review, passages, page, sourceNote:topic+' '+sources.attachmentNote, finalRequired: task.intent==='calculation' || task.intent==='proof' },
         endpoint,
         sessionId: session.id,
@@ -1644,9 +1634,7 @@ async function executeTutorTurn(
     await logAiUsage(c.env.DB, {
       sessionId: session.id,
       endpoint,
-      subjectPath:
-        bundle?.entry.subjectPath ||
-        (useVectors ? strongVectors[0]?.subjectPath || null : null),
+      subjectPath: entry.subjectPath,
       model: c.env.GEMINI_MODEL || 'unknown',
       latencyMs: Date.now() - geminiStartedAt,
       status: 'error',
@@ -1671,15 +1659,6 @@ async function executeTutorTurn(
     if (heartbeat) clearInterval(heartbeat);
   }
   mark('gemini');
-  stages.total = Date.now() - startedAt;
-
-  /* Charge the account's quota only after a real model call. */
-  await reconcileAiTokens(
-    c.env.DB,
-    account.id,
-    estimatedBudget,
-    completion.promptTokens + completion.completionTokens,
-  );
 
   const parsed: TutorResponsePayload = parseTutorModelOutput(
     completion.content,
@@ -1703,16 +1682,20 @@ async function executeTutorTurn(
     parsed.blocks[0].image_key = matched.imagePath;
   }
   if (task.visual || parsed.blocks.some(b=>b.image_key || b.type==='diagram')) delete parsed.illustration_prompt;
-  await recordLessonProgress(c.env.DB, {
-    studentId: student.id, sessionId: session.id, subjectPath: entry.subjectPath, topic,
-    lessonPageName: matched.lessonPageName, imageKey: matched.imagePath, lang
-  });
+  // Emit only the final verified answer. Save the chat before the done event.
+  stages.verified_ms=Date.now()-startedAt;
+  if (sse) await sse('reply', {text:parsed.reply});
 
   /* The AI explanatory image is generated after the answer is sent:
      the client requests /api/illustration with illustration_prompt, so the
      reply is never blocked by image generation. */
 
   await Promise.all([
+    reconcileAiTokens(c.env.DB,account.id,estimatedBudget,completion.promptTokens+completion.completionTokens),
+    recordLessonProgress(c.env.DB, {
+      studentId: student.id, sessionId: session.id, subjectPath: entry.subjectPath, topic,
+      lessonPageName: matched.lessonPageName, imageKey: matched.imagePath, lang
+    }),
     updateSessionTitle(c.env.DB, session.id, parsed.title),
     addMessage(c.env.DB, {
       sessionId: session.id,
@@ -1731,7 +1714,9 @@ async function executeTutorTurn(
         model: completion.model,
       },
     }),
-    logAiUsage(c.env.DB, {
+  ]);
+  stages.total=Date.now()-startedAt;
+  c.executionCtx.waitUntil(logAiUsage(c.env.DB, {
       sessionId: session.id,
       endpoint,
       subjectPath: resolvedSubjectPath || null,
@@ -1741,8 +1726,7 @@ async function executeTutorTurn(
       latencyMs: completion.latencyMs,
       status: 'ok',
       stages,
-    }),
-  ]);
+    }));
 
   c.executionCtx.waitUntil(
     emitFrontendWebhook(c.env, 'tutor.turn_completed', {
@@ -1768,7 +1752,6 @@ async function executeTutorTurn(
     },
     ...parsed,
   };
-  if (sse) await sse('reply', {text: parsed.reply});
   if (sse) await sse('timing', stages);
   if (sse) await sse('done', payload);
   return { status: 200, payload };
@@ -1877,9 +1860,7 @@ async function handlePractice(
   if (!quota.allowed) return {status:429,payload:{ok:false,quota:true,retryAfterSeconds:quota.retryAfterSeconds,error:'AI quota reached.'}};
   const focus = typeof body.focus==='string' ? body.focus.trim().slice(0,300) : '';
   const query=expandStudentQuery([topic,question,focus].join(' ')).expanded || topic;
-  const vectors = !bundle.markdownChunks.some(c=>!c.chapter) ? [] : await queryCurriculumVectors(c.env,{query,subjectPath,stage:account.locked_stage,className:account.locked_class,
-    subject:entry.subject,lessonTitle:topic,topK:6}).catch(()=>[]);
-  const evidence=buildRerankedEvidence({query,bundle,lessonIndex:chosen.index,vectorChunks:vectors.filter(v=>v.score>=VECTORIZE_MIN_SCORE)});
+  const evidence=await lessonEvidence(c.env,bundle,chosen.index,query,account.locked_stage,account.locked_class);
   const sources=await lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64,action==='check'?question:focus);
   const unavailable = lang==='ar'?'لم أجد دليلاً كافياً في الدرس لإعداد هذا التمرين أو تصحيحه.':'Insufficient lesson evidence for this exercise.';
   if (!sources.available) {
@@ -1904,6 +1885,7 @@ async function handlePractice(
       modelPreference:routeModelsForQuestion(c.env,{question:question || topic,difficult:task.difficult || action==='check'}),
       extraImages:sources.extraImages,documentDataUrl:sources.documentDataUrl
     },{
+      waitUntil:job=>c.executionCtx.waitUntil(job),
       endpoint:'/api/practice',sessionId,subjectPath,accountId:account.id,
       quality:{kind:action,review:true,sourceNote:topic+' '+sources.attachmentNote,passages:sources.passages,page:sources.page,count,steps:studentSteps.length,submitted:action==='check' ? (studentSteps.length ? studentSteps : [studentAnswer]) : undefined,referenceAnswer:issued?.answer}
     });

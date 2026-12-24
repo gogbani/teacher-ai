@@ -16,7 +16,7 @@ import type { callGemini, AiCompletionResult } from './gemini';
 import { qualityInstruction, validate, verifiedCompletion, type QualityPolicy } from './quality';
 
 /** Bump when the prompt/response shape changes so old entries stop matching. */
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 const KV_TTL_SECONDS = 60 * 60 * 24 * 30;
 /** Tiny prompts are cheap; caching them adds noise. */
 const MIN_CACHEABLE_CHARS = 200;
@@ -41,6 +41,7 @@ export interface AiCacheRequest {
 export interface AiCacheContext {
   endpoint: string;
   quality: QualityPolicy;
+  waitUntil?: (job: Promise<unknown>) => void;
   sessionId?: string | null;
   subjectPath?: string | null;
   /** Account that caused the call; scopes the R2 archive for deletion. */
@@ -103,12 +104,15 @@ async function bumpCacheHit(env: Env, cacheKey: string): Promise<void> {
 async function readCachedCompletion(
   env: Env,
   cacheKey: string,
+  waitUntil?: AiCacheContext['waitUntil'],
 ): Promise<AiCompletionResult | null> {
   if (!env.AI_CACHE) return null;
   try {
     const entry = (await env.AI_CACHE.get(cacheKey, 'json')) as KvEntry | null;
     if (!entry || entry.v !== Number(CACHE_VERSION.slice(1)) || !entry.content) return null;
-    await bumpCacheHit(env, cacheKey).catch(() => {});
+    const bump=bumpCacheHit(env, cacheKey).catch(() => {});
+    if (waitUntil) waitUntil(bump);
+    else await bump;
     return {
       content: entry.content,
       model: entry.model,
@@ -253,7 +257,7 @@ export async function callGeminiCached(
   }
 
   const cacheKey = await buildAiCacheKey(env, params, JSON.stringify([context.accountId,context.subjectPath,policy.kind,policy.review,policy.finalRequired,policy.steps]));
-  const cached = await readCachedCompletion(env, cacheKey);
+  const cached = await readCachedCompletion(env, cacheKey, context.waitUntil);
   if (cached && !validate(cached.content, policy)) {
     /* Replay the whole answer as one chunk; the chat SSE handler parses it fine. */
     params.onChunk?.(cached.content, cached.content);
@@ -270,7 +274,7 @@ export async function callGeminiCached(
 
   const task = (async (): Promise<CachedAiCompletion> => {
     const result = await verifiedCompletion(env, params, policy);
-    await saveAiCompletion(env, {
+    const persist=saveAiCompletion(env, {
       cacheKey,
       request: params,
       result,
@@ -278,7 +282,9 @@ export async function callGeminiCached(
       sessionId: context.sessionId,
       subjectPath: context.subjectPath,
       accountId: context.accountId,
-    });
+    }).catch(()=>{ console.warn('AI response persistence failed'); });
+    if (context.waitUntil) context.waitUntil(persist);
+    else await persist;
     params.onChunk?.(result.content, result.content);
     return { ...result, cached: false };
   })();

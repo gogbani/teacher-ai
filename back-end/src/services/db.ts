@@ -205,8 +205,23 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       const statements = SCHEMA_SQL.split(';')
         .map((s) => s.trim())
         .filter(Boolean);
-      for (const sql of statements) {
-        await db.prepare(sql).run();
+      // One D1 request for the idempotent schema and the existing columns.
+      // Cold isolates should not issue dozens of separate DDL round trips.
+      const tables=['practice_attempts','accounts','students','sessions','ai_usage_logs'];
+      let existing: Set<string> | undefined;
+      if (typeof db.batch==='function') {
+        try {
+          const results=await db.batch<{name:string}>([
+            ...statements.map(sql=>db.prepare(sql)),
+            ...tables.map(table=>db.prepare('PRAGMA table_info('+table+')'))
+          ]);
+          existing=new Set(tables.flatMap((table,i)=>results[statements.length+i].results.map(col=>table+'.'+col.name)));
+        } catch {
+          console.warn('Schema batch unavailable, using individual statements');
+        }
+      }
+      if (!existing) {
+        for (const sql of statements) await db.prepare(sql).run();
       }
       /* Additive columns for DBs created before curriculum lock / account link. */
       const alters = [
@@ -226,6 +241,8 @@ export async function ensureSchema(db: D1Database): Promise<void> {
         'ALTER TABLE ai_usage_logs ADD COLUMN stages_json TEXT',
       ];
       for (const sql of alters) {
+        const parts=sql.split(' ');
+        if (existing?.has(parts[2]+'.'+parts[5])) continue;
         try {
           await db.prepare(sql).run();
         } catch (error) {

@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 
 const bundle = await build({stdin:{contents:[
   "export {default as app} from './src/index.ts'",
-  ...['pdfPages','editions','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize']
+  ...['pdfPages','editions','promptOptimizer','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize']
     .map(service=>"export * from './src/services/"+service+".ts'")
 ].join('\n'),resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
@@ -88,17 +88,24 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   if(!sqlite) return t.skip('node:sqlite unavailable');
   const db=new sqlite.DatabaseSync(':memory:');
   t.after(()=>db.close());
+  let schemaBatches=0;
   const DB={prepare(sql){
-    const stmt=db.prepare(sql);let params=[];
-    return {bind(...xs){params=xs;return this;},async all(){return {results:stmt.all(...params)};},
-      async first(){return stmt.get(...params)??null;},async run(){return {meta:stmt.run(...params)};}};
+    let params=[];
+    return {bind(...xs){params=xs;return this;},async all(){return {results:db.prepare(sql).all(...params)};},
+      async first(){return db.prepare(sql).get(...params)??null;},async run(){return {meta:db.prepare(sql).run(...params)};}};
+  },async batch(statements){
+    schemaBatches++;
+    const out=[];
+    for(const statement of statements) out.push(await statement.all());
+    return out;
   }};
   const prefix='الصف الاول ابتداىي/رياضيات/';
   const subjectPath='الابتدائية/الصف الأول/رياضيات';
   const files=new Map([[prefix+'book.md','### الدرس الأول\n'+quote+'\n### الدرس الثاني\nمعلومات أخرى عن الدرس الثاني'],
     [prefix+'book.csv','رقم,الصفحة,الموضوع,الصورة\n1,8,الوحدة / الدرس الأول,\n2,9,الوحدة / الدرس الأول,imgs/p.jpg\n3,10,الدرس الثاني,']]);
   const kv=new Map();
-  const env={DB,GEMINI_API_KEY:'test-only',AI_CACHE:{get:async k=>kv.has(k)?JSON.parse(kv.get(k)):null,put:async(k,v)=>kv.set(k,v)},
+  let embeddings=0;
+  const env={DB,VECTORIZE:{},AI:{run(){embeddings++;throw Error('unnecessary remote query');}},GEMINI_API_KEY:'test-only',AI_CACHE:{get:async k=>kv.has(k)?JSON.parse(kv.get(k)):null,put:async(k,v)=>kv.set(k,v)},
     LESSONS_BUCKET:{list:async()=>({objects:[...files.keys()].map(key=>({key})),truncated:false}),get:async key=>files.has(key)?{text:async()=>files.get(key)}:null}};
   await api.ensureSchema(DB);
   db.prepare("INSERT INTO accounts(id,email,level,locked_stage,locked_class,locked_at) VALUES (?,?,?,?,?,?)")
@@ -124,6 +131,11 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   assert.deepEqual(done.source.matchedLessons[0].sourcePages,[8,9]);
   assert.equal(done.source.matchedLessons[0].sourcePdfPage,undefined);
   assert.equal(done.usage.promptTokens,36);
+  assert.equal(done.timing.vectorize,0);
+  assert.equal(embeddings,0);
+  assert.equal(schemaBatches,1);
+  assert.ok(done.timing.verified_ms<=done.timing.total);
+  assert.ok(stream.indexOf('event: reply')<stream.indexOf('event: done'));
   const generation={sourceQuote:quote,problems:[{problem:'2+2',hint:'ضم المجموعتين',secondHint:'استخدم أصابعك',answer:'4'}]};
   results.push(answer(generation),answer({valid:true}));
   const generated=await (await post('practice',{action:'generate',count:1})).json();
@@ -300,4 +312,57 @@ test('a shared heading opens the selected volume throughout the prompt',async()=
   assert.deepEqual(scoped.pack.lessonCatalog,[l]);
   assert.ok(!scoped.pack.systemPrompt.includes('one.md'));
   assert.equal(scoped.pack.sourceDependencies.books[0].pdfSource,'two.pdf');
+});
+
+test('production lesson routing avoids the failing alias; review remains an independent inference',async()=>{
+  const env={GEMINI_MODEL:'primary',GEMINI_COMPLEX_MODEL:'primary',GEMINI_FALLBACK_MODEL:'secondary',GEMINI_FALLBACK_MODELS:'last'};
+  const order=api.routeModelsForQuestion(env,{question:'اشرح',hasPdf:true});
+  assert.deepEqual(order.slice(0,3),['primary','secondary','last']);
+  const calls=[];
+  await api.verifiedCompletion(env,{...request,modelPreference:order},policy,async(_,r)=>{
+    calls.push(r);return answer(calls.length===1?valid:{valid:true});
+  });
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].modelPreference,undefined);
+  assert.ok(calls[1].systemPrompt.includes(quote));
+  assert.equal(calls[1].onChunk,undefined);
+});
+
+test('a rate-limited route is skipped by the independent check instead of being tried twice',async t=>{
+  const urls=[];
+  const env={GEMINI_API_KEY:'test-only',GEMINI_MODEL:'slow',GEMINI_FALLBACK_MODEL:'backup',GEMINI_BASE_URL:'https://example.invalid/v1beta'};
+  t.mock.method(globalThis,'fetch',async url=>{
+    urls.push(url);
+    if(url.includes('/slow:'))return Response.json({error:{message:'busy'}},{status:429,headers:{'retry-after':'20'}});
+    const content=JSON.stringify(urls.length===2?valid:{valid:true});
+    return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text:content}]},finishReason:'STOP'}]})+'\n\n');
+  });
+  const result=await api.verifiedCompletion(env,request,policy);
+  assert.equal(result.model,'backup');
+  assert.equal(urls.length,3);assert.equal(urls.filter(u=>u.includes('/slow:')).length,1);
+});
+
+test('archiving is deferred without bypassing review or storing a rejected draft',async t=>{
+  const jobs=[], saved=[];
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  t.after(()=>release());
+  const env={GEMINI_API_KEY:'test-only',AI_RESPONSES:{async put(_,data){await gate;saved.push(JSON.parse(data));}}};
+  const replies=[valid,{valid:true}];
+  t.mock.method(globalThis,'fetch',async()=>{
+    const chunk={candidates:[{content:{parts:[{text:JSON.stringify(replies.shift())}]},finishReason:'STOP'}]};
+    return new Response('data: '+JSON.stringify(chunk)+'\n\n');
+  });
+  const result=await api.callGeminiCached(env,request,{endpoint:'/api/lesson',accountId:'demo',quality:policy,waitUntil:job=>jobs.push(job)});
+  assert.equal(replies.length,0);assert.equal(saved.length,0);assert.equal(jobs.length,1);
+  release();await Promise.all(jobs);
+  assert.equal(saved[0].response.content,result.content);
+});
+
+test('the compact prompt keeps the lesson, source quote, page, notation and comprehension check',()=>{
+  const input={lang:'ar',mode:'quick',userMessage:'اجمع',topic:'الجمع',lessonIndex:1,history:[],retrieved:null,
+    bundle:{entry:{},pack:{label:{subject:'الرياضيات'}}},evidence:[{kind:'lesson',text:quote,page:8,finalScore:1}]};
+  const {systemPrompt}=api.buildOptimizedTutorPrompt(input);
+  for(const term of [quote,'الجمع','p.8','implicit_question','\\sqrt','\\frac','unavailable'])assert.ok(systemPrompt.includes(term),term);
+  assert.ok(systemPrompt.length<6500,systemPrompt.length);
 });
