@@ -1,0 +1,60 @@
+---
+description: Mandatory rule — every AI call (tutor, review, practice, voice) must go through Cloudflare AI Gateway and use Gemini 2.5 Flash / Gemini 2.5 Flash TTS.
+alwaysApply: true
+---
+
+# RULE — Cloudflare AI Gateway + Gemini 2.5 Flash / قاعدة إلزامية
+
+## English
+
+### Non-negotiable
+- **All AI traffic must go through Cloudflare AI Gateway.** Never call Google AI Studio / `generativelanguage.googleapis.com` directly in production, and never route teaching, review, practice or voice through another provider (OpenRouter, OpenAI, etc.).
+- **Gateway:** `AI_GATEWAY_ID = "lysna"`, base URL `https://gateway.ai.cloudflare.com/v1/<CLOUDFLARE_ACCOUNT_ID>/lysna/google-ai-studio/v1beta` (`GEMINI_BASE_URL`). Authentication is required: the Worker sends `AI_GATEWAY_TOKEN` as `cf-aig-authorization`.
+- **Teaching / independent review / practice model: Gemini 2.5 Flash** — `gemini-2.5-flash` (`GEMINI_MODEL`, `GEMINI_COMPLEX_MODEL`).
+- **Voice model: Gemini 2.5 Flash TTS** — `gemini-2.5-flash-preview-tts` (`GEMINI_TTS_MODEL`), Iraqi Arabic `ar-IQ` (`GEMINI_TTS_LANGUAGE`), voices `Kore` (female) / `Puck` (male).
+
+### Where it is enforced
+- `back-end/wrangler.toml`: `GEMINI_MODEL`, `GEMINI_COMPLEX_MODEL`, `GEMINI_FALLBACK_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_TTS_MODEL`, `GEMINI_BASE_URL`, `AI_GATEWAY_ID`, `AI_GATEWAY_CACHE_TTL`, `GEMINI_THINKING_LEVEL`, `GEMINI_REQUEST_TIMEOUT_MS`.
+- `back-end/src/services/gemini.ts` → `resolveBaseUrl()` throws in production (`ENVIRONMENT === 'production'`) when `GEMINI_BASE_URL` does not equal the gateway URL for `CLOUDFLARE_ACCOUNT_ID` + `AI_GATEWAY_ID`, or when `AI_GATEWAY_TOKEN` is missing. `gatewayReady()` reports it in `/api/health` as `aiGateway.geminiBaseViaGateway`. Do not weaken or bypass this check.
+- `callGemini()` (chat/lessons/review/practice) and `callGeminiTts()` (voice) both use `resolveBaseUrl()`.
+- `back-end/src/services/quality.ts` → `verifiedCompletion()` runs the mandatory independent review through the same Gemini client and AI Gateway. Never remove the review to make replies faster.
+
+### Fallbacks (keep them)
+- Google may retire or reject a model ID. Keep the configured fallback list (`GEMINI_FALLBACK_MODEL = gemini-3.5-flash-lite`, `GEMINI_FALLBACK_MODELS = gemini-flash-lite-latest`) so the tutor still answers when `gemini-2.5-flash` is unavailable; always report when a live answer came from a fallback.
+- Verified live on 2026-12-24 via AI Gateway logs: `gemini-2.5-flash` returned HTTP 404 (2 requests), `gemini-3.5-flash-lite` returned HTTP 200, and `gemini-2.5-flash-preview-tts` returned HTTP 200. This is why the fallback chain must stay until Google serves 2.5 Flash again.
+- Keep `GEMINI_THINKING_LEVEL = MINIMAL` and `AI_GATEWAY_CACHE_TTL = 0` (chat sends `cf-aig-skip-cache: true`) to avoid stale/identical answers and silent-thinking latency.
+
+### Unused settings (do not rely on them)
+- `MULTIMODEL_MODE`, `MULTIMODEL_PROVIDERS`, `OPENROUTER_MODEL`, `OPENROUTER_TTS_MODEL` exist in `back-end/wrangler.toml` but are not referenced anywhere in `back-end/src`. Do not use them as a fallback for teaching or voice.
+
+### How to verify
+- `curl -s https://ai-teacher-backend.ahmedsafaa5599.workers.dev/api/health` → check `geminiConfigured: true`, `primaryModel: "gemini-2.5-flash"`, `aiGateway.geminiBaseViaGateway: true`, `aiGateway.authTokenConfigured: true`, `aiGateway.narrationModel: "gemini-2.5-flash-preview-tts"`.
+- Cloudflare AI Gateway `lysna` logs: provider `google-ai-studio`, model `google/gemini-2.5-flash` for text and `google/gemini-2.5-flash-preview-tts` for voice.
+- After any change: `cd back-end && npm run check`; `cd front-end && npm run check`; deploy only the changed Worker (or push to `main`, which triggers Workers Builds for each Worker's folder).
+
+## العربية
+
+### قواعد إلزامية لا تُخالَف
+- **كل نداءات الذكاء الاصطناعي تمر عبر Cloudflare AI Gateway.** ممنوع الاتصال المباشر بـ`generativelanguage.googleapis.com` في الإنتاج، وممنوع توجيه التدريس أو المراجعة أو التمارين أو الصوت عبر مزود آخر (OpenRouter أو غيره).
+- **البوابة:** `AI_GATEWAY_ID = "lysna"`، والعنوان الأساسي `https://gateway.ai.cloudflare.com/v1/<CLOUDFLARE_ACCOUNT_ID>/lysna/google-ai-studio/v1beta` (`GEMINI_BASE_URL`). المصادقة إلزامية: العامل يرسل `AI_GATEWAY_TOKEN` في ترويسة `cf-aig-authorization`.
+- **نموذج التدريس والمراجعة المستقلة والتمارين: Gemini 2.5 Flash** — `gemini-2.5-flash` (`GEMINI_MODEL` و`GEMINI_COMPLEX_MODEL`).
+- **نموذج الصوت: Gemini 2.5 Flash TTS** — `gemini-2.5-flash-preview-tts` (`GEMINI_TTS_MODEL`)، اللهجة العراقية `ar-IQ` (`GEMINI_TTS_LANGUAGE`)، والأصوات `Kore` (أنثى) و`Puck` (ذكر).
+
+### أين مطبَّق في الكود
+- `back-end/wrangler.toml`: `GEMINI_MODEL` و`GEMINI_COMPLEX_MODEL` و`GEMINI_FALLBACK_MODEL` و`GEMINI_FALLBACK_MODELS` و`GEMINI_TTS_MODEL` و`GEMINI_BASE_URL` و`AI_GATEWAY_ID` و`AI_GATEWAY_CACHE_TTL` و`GEMINI_THINKING_LEVEL` و`GEMINI_REQUEST_TIMEOUT_MS`.
+- `back-end/src/services/gemini.ts` → الدالة `resolveBaseUrl()` ترفض الإنتاج إذا لم يطابق `GEMINI_BASE_URL` عنوان البوابة المشتق من `CLOUDFLARE_ACCOUNT_ID` و`AI_GATEWAY_ID`، أو إذا غاب `AI_GATEWAY_TOKEN`. وتظهر النتيجة في `/api/health` ضمن `aiGateway.geminiBaseViaGateway`. لا تُضعِف هذا الفحص ولا تتجاوزه.
+- `callGemini()` (التدريس والمراجعة والتمارين) و`callGeminiTts()` (الصوت) كلاهما يستخدم `resolveBaseUrl()`.
+- `back-end/src/services/quality.ts` → `verifiedCompletion()` تقوم بالمراجعة المستقلة الإلزامية بنفس عميل Gemini وعبر نفس البوابة. لا تحذف المراجعة لتسريع الرد.
+
+### البدائل (احتفظ بها)
+- قد تُوقف Google معرّف نموذج أو ترفضه. أبقِ سلسلة البدائل المضبوطة (`GEMINI_FALLBACK_MODEL = gemini-3.5-flash-lite` و`GEMINI_FALLBACK_MODELS = gemini-flash-lite-latest`) حتى يجيب المدرس عند عدم توفر `gemini-2.5-flash`، واذكر دائماً إذا كانت الإجابة الحية جاءت من بديل.
+- تحقق حي بتاريخ 24 ديسمبر 2026 من سجلات AI Gateway: `gemini-2.5-flash` أعاد HTTP 404 (طلبان)، و`gemini-3.5-flash-lite` أعاد HTTP 200، و`gemini-2.5-flash-preview-tts` أعاد HTTP 200. لذلك تبقى سلسلة البدائل حتى تعود 2.5 Flash من Google.
+- أبقِ `GEMINI_THINKING_LEVEL = MINIMAL` و`AI_GATEWAY_CACHE_TTL = 0` (المحادثة ترسل `cf-aig-skip-cache: true`) لتجنب إجابات قديمة/مطابقة ولتجنب بطء التفكير الصامت.
+
+### إعدادات غير مستخدمة (لا تعتمد عليها)
+- المتغيرات `MULTIMODEL_MODE` و`MULTIMODEL_PROVIDERS` و`OPENROUTER_MODEL` و`OPENROUTER_TTS_MODEL` موجودة في `back-end/wrangler.toml` لكنها غير مستخدمة في أي مكان في `back-end/src`. لا تستخدمها للتدريس أو الصوت.
+
+### كيف تتحقق
+- `curl -s https://ai-teacher-backend.ahmedsafaa5599.workers.dev/api/health` → تأكد من `geminiConfigured: true` و`primaryModel: "gemini-2.5-flash"` و`aiGateway.geminiBaseViaGateway: true` و`aiGateway.authTokenConfigured: true` و`aiGateway.narrationModel: "gemini-2.5-flash-preview-tts"`.
+- سجلات Cloudflare AI Gateway `lysna`: المزود `google-ai-studio`، النموذج `google/gemini-2.5-flash` للنص و`google/gemini-2.5-flash-preview-tts` للصوت.
+- بعد أي تعديل: `cd back-end && npm run check`؛ `cd front-end && npm run check`؛ وانشر العامل المتأثر فقط (أو ادفع إلى `main` لتشغيل Workers Builds لكل عامل من مجلده).
