@@ -62,7 +62,7 @@ import { QualityError } from './services/quality';
 import { learningPlan, teachingPlan, understand } from './services/learning';
 import { lessonSources } from './services/lessonSources';
 import { callGeminiCached, purgeAccountArchive } from './services/aiCache';
-import { callGeminiTts, routeModelsForQuestion, gatewayReady } from './services/gemini';
+import { callGeminiTts, routeModelsForQuestion, gatewayReady, TEACHING_MODEL, NARRATION_MODEL } from './services/gemini';
 import { getOrGenerateIllustration } from './services/illustration';
 import {
   buildOptimizedTutorPrompt,
@@ -307,7 +307,7 @@ app.get('/api/health', async (c) => {
   return c.json({
     ok: dbOk && binding.ok && totalSubjects>0 && storageOk && guides?.books===totalBooks,
     guides,
-    tutorVersion: 'verified-lesson-v11',
+    tutorVersion: 'verified-lesson-v12',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -322,14 +322,16 @@ app.get('/api/health', async (c) => {
       kv: Boolean(c.env.AI_CACHE),
       responsesBucket: Boolean(c.env.AI_RESPONSES),
     },
+    modelBindingsMatch: c.env.GEMINI_MODEL===TEACHING_MODEL && c.env.GEMINI_COMPLEX_MODEL===TEACHING_MODEL
+      && c.env.GEMINI_TTS_MODEL===NARRATION_MODEL && !c.env.GEMINI_FALLBACK_MODEL && !c.env.GEMINI_FALLBACK_MODELS,
     geminiConfigured: Boolean((c.env.GEMINI_API_KEY || '').trim()),
-    primaryModel: c.env.GEMINI_MODEL,
+    primaryModel: TEACHING_MODEL,
     aiGateway: {
       id: c.env.AI_GATEWAY_ID || null,
       accountId: c.env.CLOUDFLARE_ACCOUNT_ID || null,
       geminiBaseViaGateway: gatewayReady(c.env),
-      complexModel: c.env.GEMINI_COMPLEX_MODEL || c.env.GEMINI_MODEL,
-      narrationModel: c.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts',
+      complexModel: TEACHING_MODEL,
+      narrationModel: NARRATION_MODEL,
       authTokenConfigured: Boolean((c.env.AI_GATEWAY_TOKEN || '').trim()),
       cacheTtl: c.env.AI_GATEWAY_CACHE_TTL || null,
       skipCache: true,
@@ -391,37 +393,15 @@ function pcmToWav(pcm: Uint8Array, sampleRate = 24000, channels = 1, bitsPerSamp
   return out;
 }
 
-/** Local edge-tts fallback (EDGE_TTS_URL) with native Iraqi Arabic voices. */
-async function edgeTtsFallback(
-  env: Env,
-  text: string,
-  gender: string,
-): Promise<Response | null> {
-  const base = (env.EDGE_TTS_URL || '').trim();
-  if (!base) return null;
-  const voice = gender === 'male' ? 'ar-IQ-BasselNeural' : 'ar-IQ-RanaNeural';
-  try {
-    const res = await fetch(base, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text, voice, rate: '+0%', pitch: '+0Hz' }),
-      signal: AbortSignal.timeout(2000),
-    });
-    if (!res.ok) return null;
-    const audio = await res.arrayBuffer();
-    if (!audio.byteLength) return null;
-    console.log(JSON.stringify({ event: 'edge_tts_ok', voice, bytes: audio.byteLength }));
-    return new Response(audio, {
-      headers: {
-        'content-type': res.headers.get('content-type') || 'audio/mpeg',
-        'cache-control': 'private, max-age=86400',
-        'x-tts-provider': 'edge',
-        'x-tts-voice': voice,
-      },
-    });
-  } catch {
-    return null;
+export function playableWav(bytes:Uint8Array,mime:string):Uint8Array {
+  const tag=(offset:number)=>String.fromCharCode(...bytes.subarray(offset,offset+4));
+  if(tag(0)==='RIFF'){
+    if(bytes.length<=44 || tag(8)!=='WAVE')throw Error('Invalid WAV response');
+    return bytes;
   }
+  if(!/^audio\/(?:l16|pcm)(?:;|$)/i.test(mime) || !bytes.length || bytes.length%2)
+    throw Error('Unexpected TTS audio format');
+  return pcmToWav(bytes,Number(/rate=(\d+)/i.exec(mime)?.[1]||24000));
 }
 
 app.use('/api/tts', async (c,next) => {
@@ -445,7 +425,7 @@ app.post('/api/tts', async (c) => {
   const language = requestedLanguage === 'en' ? 'en-US' : requestedLanguage === 'de' ? 'de-DE'
     : requestedLanguage === 'ar' ? 'ar-IQ' : c.env.GEMINI_TTS_LANGUAGE || 'ar-IQ';
   // Authenticated, per-account replays need no additional provider quota.
-  const cacheKey = `tts:v3:${await sha256Hex(`${ttsAccount?.id || ""}|${voice}|${language}|${text}`)}`;
+  const cacheKey = `tts:v4:${await sha256Hex(`${NARRATION_MODEL}|${ttsAccount?.id || ""}|${voice}|${language}|${text}`)}`;
   if (c.env.AI_CACHE) {
     try {
       const hit = await c.env.AI_CACHE.get(cacheKey, 'arrayBuffer');
@@ -455,6 +435,7 @@ app.post('/api/tts', async (c) => {
             'content-type': 'audio/wav',
             'cache-control': 'private, max-age=86400',
             'x-tts-cache': 'hit',
+            'x-tts-model': NARRATION_MODEL,
             'x-tts-voice': voice,
           },
         });
@@ -486,9 +467,7 @@ app.post('/api/tts', async (c) => {
       languageCode: language,
       gender,
     });
-    const rateMatch = /rate=(\d+)/i.exec(result.mimeType);
-    const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
-    const wav = pcmToWav(base64ToBytes(result.data), sampleRate);
+    const wav = playableWav(base64ToBytes(result.data),result.mimeType);
 
     if (c.env.AI_CACHE) {
       c.executionCtx.waitUntil(
@@ -501,7 +480,7 @@ app.post('/api/tts', async (c) => {
         c.env.AI_RESPONSES.put(
           `ai-audio/${audioScope}${new Date().toISOString().slice(0, 10)}/${cacheKey.slice(7)}.wav`,
           wav,
-          { httpMetadata: { contentType: 'audio/wav' }, customMetadata: { voice, language } },
+          { httpMetadata: { contentType: 'audio/wav' }, customMetadata: { voice, language, model:result.model } },
         ).catch(() => {}),
       );
     }
@@ -517,9 +496,6 @@ app.post('/api/tts', async (c) => {
     });
   } catch (err) {
     console.error('Gemini TTS failed:', err instanceof Error ? err.message : err);
-        /* Optional local edge-tts server (EDGE_TTS_URL), when configured. */
-    const edge = language.startsWith('ar') ? await edgeTtsFallback(c.env, text, gender) : null;
-    if (edge) return edge;
     return c.json(
       { ok: false, error: 'Narration temporarily unavailable.' },
       502,
@@ -1557,7 +1533,7 @@ async function executeTutorTurn(
       sessionId: session.id,
       endpoint,
       subjectPath: entry.subjectPath,
-      model: c.env.GEMINI_MODEL || 'unknown',
+      model: TEACHING_MODEL,
       latencyMs: Date.now() - geminiStartedAt,
       status: 'error',
       stages: { ...stages, gemini: Date.now() - geminiStartedAt, provider_error: providerFailed ? 1 : 0 },

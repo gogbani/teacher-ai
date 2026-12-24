@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
 const bundle = await build({stdin:{contents:[
-  "export {default as app} from './src/index.ts'",
+  "export {default as app,playableWav} from './src/index.ts'",
   ...['teacherGuide','pdfPages','editions','promptOptimizer','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize','rateLimit']
     .map(service=>"export * from './src/services/"+service+".ts'")
 ].join('\n'),resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
@@ -163,7 +163,7 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   assert.match(peek.headers.get('cache-control'),/no-store/);
   // A cached clip does not spend a slot or require a provider call.
   const readKv=env.AI_CACHE.get;
-  env.AI_CACHE.get=async (key,mode)=>mode==='arrayBuffer' && key.startsWith('tts:v3:')?new ArrayBuffer(64):null;
+  env.AI_CACHE.get=async (key,mode)=>mode==='arrayBuffer' && key.startsWith('tts:v4:')?new ArrayBuffer(64):null;
   const replay=await post('tts',{text:'الجمع'});
   env.AI_CACHE.get=readKv;
   assert.equal(replay.headers.get('x-tts-cache'),'hit');
@@ -437,8 +437,8 @@ test('the compact prompt keeps the lesson, source quote, page, notation and comp
 
 test('production routes lesson, independent review and voice through the authenticated gateway',async t=>{
   const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'local',AI_GATEWAY_ID:'lysna',
-    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-2.5-flash',
-    GEMINI_COMPLEX_MODEL:'gemini-2.5-flash',GEMINI_TTS_MODEL:'gemini-2.5-flash-preview-tts'};
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-3.5-flash-lite',
+    GEMINI_COMPLEX_MODEL:'gemini-3.5-flash-lite',GEMINI_TTS_MODEL:'gemini-3.8-flash-lite-tts'};
   const base='https://gateway.ai.cloudflare.com/v1/local/lysna/google-ai-studio/v1beta/models/';
   const calls=[];
   t.mock.method(globalThis,'fetch',async(url,options)=>{
@@ -451,8 +451,8 @@ test('production routes lesson, independent review and voice through the authent
   const modelPreference=api.routeModelsForQuestion(env,{hasPdf:true,question:'احسب'});
   await api.verifiedCompletion(env,{...request,modelPreference},policy);
   await assert.rejects(api.callGeminiTts(env,{text:'الجمع'}),/mock/);
-  const streamed=base+'gemini-2.5-flash:streamGenerateContent?alt=sse';
-  assert.deepEqual(calls,[streamed,streamed,base+'gemini-2.5-flash-preview-tts:generateContent'].map(url=>[url,'Bearer test-token','manual']));
+  const streamed=base+'gemini-3.5-flash-lite:streamGenerateContent?alt=sse';
+  assert.deepEqual(calls,[streamed,streamed,base+'gemini-3.8-flash-lite-tts:generateContent'].map(url=>[url,'Bearer test-token','manual']));
   for(const config of [{...env,GEMINI_BASE_URL:'https://example.invalid/v1beta'},{...env,AI_GATEWAY_TOKEN:''}]){
     assert.equal(api.gatewayReady(config),false);
     await assert.rejects(api.callGemini(config,request),/Gateway/);
@@ -465,11 +465,17 @@ test('voice keeps a long Gemini TTS deadline and retries with a fresh signal',as
   const signals=[];
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     signals.push(opts.signal);
+    assert.ok(url.endsWith('/gemini-3.8-flash-lite-tts:generateContent'));
+    const body=JSON.parse(opts.body);
+    assert.deepEqual(body.generationConfig.speechConfig.voiceConfig,{voice:'Kore'});
+    assert.equal(body.contents[0].parts[0].text,'الجمع');
+    assert.match(body.contents[0].parts[0].speechMetadata.style,/Iraqi Arabic/);
+    assert.equal(body.generationConfig.speechConfig.languageCode,signals.length===1?'ar-IQ':undefined);
     if(signals.length===1)return Response.json({error:{message:'languageCode is not supported'}},{status:400});
     return Response.json({candidates:[{content:{parts:[{inlineData:{data:'AAAA',mimeType:'audio/L16;codec=pcm;rate=24000'}}]}}]});
   });
   const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'local',AI_GATEWAY_ID:'lysna',
-    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_TTS_MODEL:'gemini-2.5-flash-preview-tts'};
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_TTS_MODEL:'gemini-3.8-flash-lite-tts'};
   assert.equal(api.ttsTimeoutMs(env),25000);
   assert.equal(api.ttsTimeoutMs({...env,GEMINI_TTS_TIMEOUT_MS:'18000'}),18000);
   const result=await api.callGeminiTts(env,{text:'الجمع'});
@@ -481,7 +487,7 @@ test('voice keeps a long Gemini TTS deadline and retries with a fresh signal',as
 
 test('a gateway redirect never forwards either request to another host',async t=>{
   const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'local',AI_GATEWAY_ID:'lysna',
-    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-2.5-flash'};
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-3.5-flash-lite'};
   const calls=[];
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     calls.push([new URL(url).origin,init.redirect]);
@@ -515,14 +521,14 @@ test('a board caption with an invented file name keeps its text for independent 
   assert.ok(api.validate(api.normalizeLessonDraft('{"title":"partial"'),policy));
 });
 
-test('a retired model uses a gateway fallback for generation and review, including on cold starts',async t=>{
+test('nonproduction gateway fallback handles a retired test model across cold starts',async t=>{
   const keys=new Map(),calls=[];
-  const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'test-retired',AI_GATEWAY_ID:'lysna',
-    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-2.5-flash',
+  const env={ENVIRONMENT:'test',CLOUDFLARE_ACCOUNT_ID:'test-retired',AI_GATEWAY_ID:'lysna',
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'retired-fixture',
     AI_CACHE:{get:async k=>keys.get(k),put:async(k,v,o)=>{keys.set(k,v);assert.equal(o.expirationTtl,21600);}}};
   t.mock.method(globalThis,'fetch',async url=>{
     calls.push(url);
-    if(url.includes('gemini-2.5-flash:'))return Response.json({error:{message:'Model no longer available'}},{status:404});
+    if(url.includes('retired-fixture:'))return Response.json({error:{message:'Model no longer available'}},{status:404});
     const text=JSON.stringify(calls.length%2===0?valid:{valid:true});
     return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text}]},finishReason:'STOP'}]})+'\n\n');
   });
@@ -532,7 +538,7 @@ test('a retired model uses a gateway fallback for generation and review, includi
   const cold={...env,CLOUDFLARE_ACCOUNT_ID:'test-cold'};
   keys.set(key.replace('test-retired','test-cold'),until);
   await api.verifiedCompletion(cold,request,policy);
-  assert.equal(calls.length,5);assert.equal(calls.filter(url=>url.includes('gemini-2.5-flash:')).length,1);
+  assert.equal(calls.length,5);assert.equal(calls.filter(url=>url.includes('retired-fixture:')).length,1);
   assert.ok(calls.every(url=>url.startsWith('https://gateway.ai.cloudflare.com/')));
 });
 
@@ -564,4 +570,50 @@ test('book guidance distinguishes exercise numbers from pages and never crosses 
   assert.equal(api.suggestedPage(l,[l,topic],query),9);
   assert.equal(api.suggestedPage(l,[l,{...topic,bookId:2}],query),undefined);
   assert.equal(api.suggestedPage(l,[l,topic,{...topic,sourcePdfPage:19}],query),undefined);
+});
+
+test('production pins text, complex PDF and review to 3.5 despite stale settings and caller hints',async t=>{
+  const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'pinned',AI_GATEWAY_ID:'lysna',
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test',GEMINI_MODEL:'obsolete',
+    GEMINI_COMPLEX_MODEL:'obsolete',GEMINI_FALLBACK_MODEL:'obsolete',GEMINI_FALLBACK_MODELS:'unversioned'};
+  for(const options of [{question:'مرحبا'},{question:'برهن',hasPdf:true,difficult:true},{question:'صف',hasImage:true}]){
+    assert.deepEqual(api.routeModelsForQuestion(env,options),['gemini-3.5-flash-lite']);
+  }
+  const attempts=[];
+  t.mock.method(globalThis,'fetch',async url=>{attempts.push(url);return new Response('',{status:503});});
+  await assert.rejects(api.callGemini(env,{...request,modelPreference:['unversioned']}),/503/);
+  assert.deepEqual(attempts,['https://gateway.ai.cloudflare.com/v1/pinned/lysna/google-ai-studio/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse']);
+});
+
+test('a WAV from speech generation keeps one header and malformed responses fail closed',()=>{
+  const bytes=new Uint8Array(48);
+  bytes.set(new TextEncoder().encode('RIFF'));
+  bytes.set(new TextEncoder().encode('WAVE'),8);
+  assert.equal(api.playableWav(bytes,'audio/wav'),bytes);
+  assert.throws(()=>api.playableWav(bytes.slice(0,15),'audio/wav'),/Invalid WAV/);
+  assert.throws(()=>api.playableWav(new Uint8Array(12),'audio/wav'),/Unexpected/);
+});
+
+test('JSON files share the exact PDF folder, basename and class-relative links',async t=>{
+  const {exportGuides}=await import('../scripts/teacher-guides.mjs');
+  const {mkdtempSync,readFileSync,rmSync}=await import('node:fs');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const temp=mkdtempSync(join(tmpdir(),'school-guides-'));
+  t.after(()=>rmSync(temp,{recursive:true,force:true}));
+  const grade={id:'high-6-sci',class_name:'السادس علمي',level:'high'};
+  const books=[1,2].map(id=>({id,subject:'اللغة العربية',class_id:grade.id,enabled:1,etag:'edition',page_count:1,
+    title:'الجزء '+id,storage_key:'الصف  السادس/اللغة العربية/اللغة العربية ج'+id+'.pdf'}));
+  const lessons=books.map(b=>({book_id:b.id,start_page:1,end_page:1,title:'عنوان',source:'index'}));
+  const out=join(temp,'export');
+  exportGuides([grade],books,lessons,out);
+  const manifest=JSON.parse(readFileSync(join(out,'الصف  السادس/class.json'),'utf8'));
+  for(const b of books){
+    const path=join(out,b.storage_key.replace(/\.pdf$/,'.json'));
+    assert.equal(join(out,'الصف  السادس',manifest.books[b.id-1].file),path);
+    const guide=JSON.parse(readFileSync(path,'utf8'));
+    assert.equal(guide.bookId,b.id);
+    assert.ok(!JSON.stringify(guide).includes(b.storage_key));
+  }
+  assert.throws(()=>exportGuides([grade],[{...books[0],storage_key:'a/../outside.pdf'}],lessons,join(temp,'bad')),/Invalid PDF/);
 });

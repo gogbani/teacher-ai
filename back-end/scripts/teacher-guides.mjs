@@ -58,6 +58,23 @@ const quote=v=>"'"+String(v).replaceAll("'","''")+"'";
 export function exportGuides(classes,books,lessons,out) {
   if(!classes.length||!books.length||!lessons.length) throw Error('Empty catalog');
   if(existsSync(out)) throw Error('Choose a fresh private output directory');
+  // Preserve the literal PDF paths, including spelling and repeated spaces.
+  // Each grade manifest refers only to files inside its existing grade folder.
+  const folders=new Map(),targets=new Set();
+  for(const b of books){
+    const key=b.storage_key;
+    if(typeof key!=='string'||!key.toLowerCase().endsWith('.pdf')||key.includes('\\')||
+       key.split('/').length<3||key.split('/').some(p=>!p||p==='.'||p==='..'||p.includes('\0')))
+      throw Error('Invalid PDF path for book '+b.id);
+    const folder=key.split('/')[0];
+    if(folders.has(b.class_id)&&folders.get(b.class_id)!==folder)throw Error('Ambiguous grade folder');
+    folders.set(b.class_id,folder);
+    const sidecar=key.slice(0,-4)+'.json';
+    if(targets.has(sidecar))throw Error('Duplicate JSON destination');
+    targets.add(sidecar);
+  }
+  if(new Set(folders.values()).size!==folders.size || classes.some(g=>!folders.has(g.id)))
+    throw Error('Missing or shared grade folder');
   mkdirSync(out,{recursive:true});
   const write=(file,value)=>writeFileSync(join(out,file),JSON.stringify(value,null,2)+'\n');
   const sql=[],entries=new Map(),ids=new Set();
@@ -70,13 +87,13 @@ export function exportGuides(classes,books,lessons,out) {
     if(!/^[a-z0-9-]+$/.test(g.id))throw Error('Invalid class ID');
     const grade={id:g.id,level:g.level,stage:g.stage,className:g.class_name,labels:{ar:g.label_ar,en:g.label_en,de:g.label_de}};
     const plan=classPolicy(g);
-    const dir=g.id;
-    mkdirSync(join(out,dir,'books'),{recursive:true});
+    const dir=folders.get(g.id);
     const library=[];
     for(const b of books.filter(b=>b.class_id===g.id)){
       if(ids.has(b.id)||!Number.isSafeInteger(b.id))throw Error('Invalid book ID');
       ids.add(b.id);
-      const file='books/'+String(b.id).padStart(3,'0')+'.json';
+      const file=b.storage_key.slice(dir.length+1,-4)+'.json';
+      mkdirSync(join(out,dir,file.slice(0,file.lastIndexOf('/'))),{recursive:true});
       const ref={bookId:b.id,subjectId:b.subject_id,subject:b.subject,title:b.title,pageCount:b.page_count,enabled:!!b.enabled};
       const list=b.enabled?entries.get(b.id)||[]:[];
       const pages=list.flatMap(e=>e.pdfPages);
@@ -103,7 +120,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const query=sql=>JSON.parse(execFileSync('npx',['wrangler','d1','execute','ai-teacher-db',target,'--json','--command',sql],
     {encoding:'utf8',maxBuffer:32*1024*1024}))[0].results;
   const classes=query('SELECT * FROM school_classes ORDER BY sort_order');
-  const books=query('SELECT b.id,b.title,b.etag,b.enabled,b.page_count,b.subject_id,s.name subject,s.class_id FROM school_books b JOIN school_subjects s ON s.id=b.subject_id ORDER BY b.id');
+  const books=query('SELECT b.id,b.storage_key,b.title,b.etag,b.enabled,b.page_count,b.subject_id,s.name subject,s.class_id FROM school_books b JOIN school_subjects s ON s.id=b.subject_id ORDER BY b.id');
   const lessons=[];
   for(const g of classes){
     if(!/^[a-z0-9-]+$/.test(g.id))throw Error('Invalid class ID');

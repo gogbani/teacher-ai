@@ -1,0 +1,18 @@
+---
+description: Cloudflare AI Gateway routing for teaching, review, exercises and narration
+alwaysApply: true
+---
+
+# Cloudflare AI Gateway and Gemini
+
+All production Gemini traffic uses the authenticated `lysna` gateway with the Google AI Studio v1beta provider. Pass the gateway token in `cf-aig-authorization`. Never send production requests directly to Google or follow redirects carrying credentials.
+
+- Pin tutoring, PDFs, chat, independent review, practice generation and grading to `gemini-3.5-flash-lite`. Keep both text model variables aligned. Leave the fallback variables empty to avoid unversioned aliases or models from other generations.
+- Use `gemini-3.8-flash-lite-tts` exclusively for narration. Keep the transcript separate from `speechMetadata.style`. Preserve Iraqi Arabic and the Kore/Puck voices. Pass through WAV without wrapping it twice.
+- Preserve the independent review in `quality.ts`. Use `MINIMAL` thinking by default and bypass gateway response caching with `cf-aig-skip-cache` and `AI_GATEWAY_CACHE_TTL=0`.
+- Keep model IDs in `back-end/wrangler.toml` synchronized with `back-end/src/services/gemini.ts`. Never send secrets to the client. Ignore legacy OpenRouter settings.
+- Run `npm run check` in each Worker directory. After deployment verify `modelBindingsMatch`, `primaryModel`, `aiGateway.complexModel`, `aiGateway.narrationModel`, `aiGateway.geminiBaseViaGateway` and actual model IDs in gateway logs.
+
+## قواعد المدرسة الذكية
+
+تمر طلبات المدرّس والمراجعة والتصحيح والسرد في الإنتاج عبر بوابة Cloudflare المعتمدة `lysna`. يستخدم المدرّس والمراجع والتمارين Gemini 3.5 Flash-Lite. يقتصر Gemini 3.8 Flash-Lite TTS على السرد. حافظ على التحقق المستقل وعلى الفصل بين بيانات الدرس وتعليمات الأداء الصوتي. راجع فحص الصحة وسجل البوابة بعد النشر.

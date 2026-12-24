@@ -19,7 +19,7 @@ export interface Env {
   GEMINI_COMPLEX_MODEL?: string;
   GEMINI_FALLBACK_MODEL?: string;
   GEMINI_FALLBACK_MODELS?: string;
-  /** Gemini Flash TTS model (default gemini-2.5-flash-preview-tts). */
+  /** Gemini Flash TTS model (gemini-3.8-flash-lite-tts). */
   GEMINI_TTS_MODEL?: string;
   /** Per-attempt abort budget for Gemini TTS in ms (default 25000). */
   GEMINI_TTS_TIMEOUT_MS?: string;
@@ -27,8 +27,6 @@ export interface Env {
   GEMINI_TTS_VOICE?: string;
   /** BCP-47 language for TTS (default ar-IQ, Iraqi Arabic). */
   GEMINI_TTS_LANGUAGE?: string;
-  /** Optional local edge-tts HTTP endpoint used as the TTS fallback. */
-  EDGE_TTS_URL?: string;
   /** When to attach the official PDF to Gemini: always | weak | off (default weak). */
   PDF_INLINE_MODE?: string;
   /** Max PDF size to inline, in bytes (default 6 MB). */

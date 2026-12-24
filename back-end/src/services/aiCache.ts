@@ -12,11 +12,12 @@
  */
 import type { Env } from '../types';
 import type { callGemini, AiCompletionResult } from './gemini';
+import { TEACHING_MODEL } from './gemini';
 
 import { qualityInstruction, validate, verifiedCompletion, type QualityPolicy } from './quality';
 
 /** Bump when the prompt/response shape changes so old entries stop matching. */
-const CACHE_VERSION = 'v6';
+const CACHE_VERSION = 'v7';
 const KV_TTL_SECONDS = 60 * 60 * 24 * 30;
 /** Tiny prompts are cheap; caching them adds noise. */
 const MIN_CACHEABLE_CHARS = 200;
@@ -74,7 +75,7 @@ export async function buildAiCacheKey(env: Env, request: AiCacheRequest, account
   const canonical = JSON.stringify({
     v: CACHE_VERSION,
     accountId: accountId || null,
-    model: env.GEMINI_MODEL || '',
+    model: env.ENVIRONMENT==='production' ? TEACHING_MODEL : env.GEMINI_MODEL || TEACHING_MODEL,
     systemPrompt: request.systemPrompt,
     userTextPrompt: request.userTextPrompt,
     imageHash: request.imageDataUrl ? await sha256Hex(request.imageDataUrl) : '',

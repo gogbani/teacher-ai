@@ -49,7 +49,12 @@ const DEFAULT_TIMEOUT_MS = 180_000;
 /** Gemini Flash TTS regularly takes 6-9 s and can exceed 10 s under load. */
 const DEFAULT_TTS_TIMEOUT_MS = 25_000;
 
+// Use the stable 3.5 Flash-Lite ID: the unqualified Flash alias can be
+// redirected to a different generation. Keep TTS isolated from text routes.
+export const TEACHING_MODEL='gemini-3.5-flash-lite';
+export const NARRATION_MODEL='gemini-3.8-flash-lite-tts';
 function buildModelCandidates(env: Env): string[] {
+  if(env.ENVIRONMENT==='production')return [TEACHING_MODEL];
   const rawList: string[] = [];
   if (env.GEMINI_MODEL) rawList.push(env.GEMINI_MODEL.trim());
   if (env.GEMINI_FALLBACK_MODEL) rawList.push(env.GEMINI_FALLBACK_MODEL.trim());
@@ -58,7 +63,7 @@ function buildModelCandidates(env: Env): string[] {
       if (m.trim()) rawList.push(m.trim());
     }
   }
-  rawList.push('gemini-3.5-flash-lite', 'gemini-flash-lite-latest');
+  rawList.push(TEACHING_MODEL);
 
   return Array.from(new Set(rawList.filter(Boolean)));
 }
@@ -73,6 +78,7 @@ export interface QuestionRouting {
 
 export function routeModelsForQuestion(env: Env, routing: QuestionRouting): string[] {
   const base = buildModelCandidates(env);
+  if(env.ENVIRONMENT==='production')return base;
   const q = routing.question || '';
   const hard =
     Boolean(routing.difficult || routing.hasImage || routing.hasPdf) ||
@@ -177,21 +183,7 @@ export function ttsTimeoutMs(env: Env): number {
 }
 
 function buildThinkingConfig(env: Env, model: string): Record<string, unknown> | undefined {
-  const m = model.toLowerCase();
-  const level = thinkingLevel(env);
-  // The deprecated 2.5 Flash ID can be served by a 3.x replacement.
-  // Do not send version-specific thinking flags for the redirected ID.
-  if (m==='gemini-2.5-flash') return undefined;
-  if (m.startsWith('gemini-2.5')) {
-    /* Gemini 2.5 uses thinkingBudget (0 disables thinking); thinkingLevel causes HTTP 400. */
-    const budget = level === 'MINIMAL' ? 0 : level === 'LOW' ? 512 : level === 'MEDIUM' ? 2048 : -1;
-    return { thinkingBudget: budget };
-  }
-  if (m.startsWith('gemini-3') || m.endsWith('-latest')) {
-    /* Gemini 3.x / latest aliases use thinkingLevel; keep MINIMAL for fast TTFT. */
-    return { thinkingLevel: level };
-  }
-  return undefined;
+  return model.startsWith('gemini-3.') ? {thinkingLevel:thinkingLevel(env)} : undefined;
 }
 
 function buildRequestBody(
@@ -446,7 +438,7 @@ export async function callGemini(
   const baseUrl = resolveBaseUrl(env);
   const viaGateway = isAiGatewayUrl(baseUrl);
   const candidates =
-    params.modelPreference && params.modelPreference.length
+    env.ENVIRONMENT!=='production' && params.modelPreference && params.modelPreference.length
       ? Array.from(new Set([...params.modelPreference, ...buildModelCandidates(env)]))
       : buildModelCandidates(env);
   const startedAt = Date.now();
@@ -717,11 +709,8 @@ export interface TtsResult {
   model: string;
 }
 
-/**
- * Speak `text` with a Gemini Flash TTS model through AI Gateway.
- * `Kore` is the tutor voice; `ar-IQ` pins Iraqi Arabic and is retried
- * without the field if the model rejects it.
- */
+// Unary speech generation returns a WAV container by default. Do not put
+// delivery instructions in text: the model speaks the transcript verbatim.
 export async function callGeminiTts(
   env: Env,
   params: { text: string; voice?: string; languageCode?: string; gender?: string },
@@ -735,82 +724,31 @@ export async function callGeminiTts(
   const defaultVoice = male ? 'Puck' : 'Kore';
   const voice = (params.voice || env.GEMINI_TTS_VOICE || defaultVoice).trim() || defaultVoice;
   const languageCode = (params.languageCode || env.GEMINI_TTS_LANGUAGE || 'ar-IQ').trim();
-  /* Audio Profile + Director's Notes: describe the speaker and the delivery
-     before the transcript so Gemini TTS acts the part instead of reading flat. */
-  const dialect = languageCode.startsWith('de') ? 'standard German' : languageCode.startsWith('en') ? 'English' : 'Iraqi Arabic';
-  const directedText = [
-    `Audio Profile: ${male ? 'Male' : 'Female'} Iraqi school teacher in their 30s, native ${dialect} speaker, warm, clear and patient.`,
-    "Director's Notes: You are teaching one young pupil. Speak slowly and clearly, pause briefly after key terms, numbers and equations, and sound encouraging and human - never robotic. Use only the transcript language and never translate it.",
-    `Transcript: ${text}`,
-  ].join('\n');
-  /* Newest Flash TTS ids first; unknown ids fail fast and fall through. */
-  const models = Array.from(
-    new Set(
-      [
-        (env.GEMINI_TTS_MODEL || '').trim(),
-        'gemini-2.5-flash-preview-tts',
-        // Fall back to the configured edge narrator or browser after the preview voice.
-      ].filter(Boolean),
-    ),
-  );
-  const baseUrl = resolveBaseUrl(env);
-  const errors: string[] = [];
-
-  // Each attempt gets a fresh deadline: the previous 9.5 s shared signal
-  // aborted healthy Gemini TTS calls and left retries already aborted.
-  const timeoutMs=ttsTimeoutMs(env);
-  for (const model of models) {
-    const tryOnce = async (withLanguage: boolean) => {
-      const speechConfig: Record<string, unknown> = {
-        voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
-      };
-      if (withLanguage) speechConfig.languageCode = languageCode;
-      const body = {
-        contents: [{ role: 'user', parts: [{ text: directedText }] }],
-        generationConfig: { responseModalities: ['AUDIO'], speechConfig },
-      };
-      const res = await fetch(`${baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: buildGeminiHeaders(env, apiKey, {
-          stream: false,
-          model,
-          omitProviderKey: gateway,
-        }),
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const data = (await res.json().catch(() => null)) as GeminiResponse | null;
-      if (!res.ok) {
-        return { ok: false as const, status: res.status, msg: data?.error?.message || `HTTP ${res.status}` };
-      }
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const inline = parts.find((p) => p.inlineData?.data)?.inlineData;
-      if (!inline?.data) return { ok: false as const, status: 502, msg: 'empty TTS audio' };
-      return {
-        ok: true as const,
-        data: inline.data,
-        mimeType: inline.mimeType || 'audio/L16;codec=pcm;rate=24000',
-      };
-    };
-    try {
-      let r = await tryOnce(true);
-      if (!r.ok && r.status === 400) r = await tryOnce(false);
-      if (!r.ok && r.status === 429) {
-        console.warn(JSON.stringify({ event: 'gemini_tts_rate_limited', model }));
-        throw new Error('TTS provider rate limited (429)');
-      }
-      if (r.ok) {
-        console.log(
-          JSON.stringify({ event: 'gemini_tts_ok', model, voice, languageCode, chars: text.length }),
-        );
-        return { data: r.data, mimeType: r.mimeType, model };
-      }
-      errors.push(`${model}: ${r.msg}`);
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('rate limited (429)')) throw err;
-      errors.push(`${model}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  throw new Error(`Gemini TTS failed: ${errors.join(' | ')}`);
+  const dialect=languageCode.startsWith('de')?'standard German':languageCode.startsWith('en')?'English':'Iraqi Arabic';
+  const model=NARRATION_MODEL;
+  const baseUrl=resolveBaseUrl(env);
+  const style='Warm, patient school teacher. Speak clearly in '+dialect+' at a moderate pace. Pause briefly after equations.';
+  const tryOnce=async (useLanguage:boolean) => {
+    const speechConfig={voiceConfig:{voice},...(useLanguage?{languageCode}:{})};
+    const res=await fetch(baseUrl+'/models/'+model+':generateContent',{
+      method:'POST',redirect:'manual',
+      headers:buildGeminiHeaders(env,apiKey,{stream:false,model,omitProviderKey:gateway}),
+      signal:AbortSignal.timeout(ttsTimeoutMs(env)),
+      body:JSON.stringify({
+        contents:[{role:'user',parts:[{text,speechMetadata:{style}}]}],
+        generationConfig:{responseModalities:['AUDIO'],speechConfig}
+      })
+    });
+    const data=(await res.json().catch(()=>null)) as GeminiResponse|null;
+    if(!res.ok)return {ok:false as const,status:res.status,msg:data?.error?.message || 'HTTP '+res.status};
+    const parts=data?.candidates?.[0]?.content?.parts || [];
+    const inline=parts.find(p=>p.inlineData?.data)?.inlineData;
+    if(!inline?.data)throw Error('Empty TTS audio');
+    return {ok:true as const,data:inline.data,mimeType:inline.mimeType || 'audio/wav'};
+  };
+  let result=await tryOnce(true);
+  if(!result.ok && result.status===400 && /language|locale|ar[-_]IQ/i.test(result.msg))result=await tryOnce(false);
+  if(!result.ok)throw Error('Gemini TTS failed: '+result.msg);
+  console.log(JSON.stringify({event:'gemini_tts_ok',model,voice,languageCode,chars:text.length}));
+  return {data:result.data,mimeType:result.mimeType,model};
 }

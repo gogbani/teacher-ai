@@ -2364,7 +2364,7 @@ function buildModelCandidates(env) {
       if (m.trim()) rawList.push(m.trim());
     }
   }
-  rawList.push("gemini-2.5-flash", "gemini-flash-lite-latest");
+  rawList.push("gemini-3.5-flash-lite");
   return Array.from(new Set(rawList.filter(Boolean)));
 }
 __name(buildModelCandidates, "buildModelCandidates");
