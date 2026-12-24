@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var grades = [], pendingGrades, pendingTree;
+  var pendingSubjects = new Map();
   async function read(path) {
     var controller = new AbortController();
     var timeout = setTimeout(function () { controller.abort(); }, 12000);
@@ -37,9 +38,14 @@
     loadClasses: loadClasses,
     gradeById: function (id) { return grades.find(function (g) { return g.id === id; }); },
     loadCurriculum: loadCurriculum,
-    loadSubject: async function (path) {
-      var data = await read('/subject?path=' + encodeURIComponent(path));
-      return data && data.subjectPath === path && Array.isArray(data.lessons) && data.lessons.length ? data : null;
+    loadSubject: function (path) {
+      if (!pendingSubjects.has(path)) {
+        var pending = read('/subject?path=' + encodeURIComponent(path)).then(function (data) {
+          return data && data.subjectPath === path && Array.isArray(data.lessons) && data.lessons.length ? data : null;
+        }).finally(function () { pendingSubjects.delete(path); });
+        pendingSubjects.set(path, pending);
+      }
+      return pendingSubjects.get(path);
     }
   };
 })();
