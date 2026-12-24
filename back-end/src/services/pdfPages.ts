@@ -28,10 +28,10 @@ export async function extractPages(book:Uint8Array<ArrayBuffer>,pages:number[],l
   }
 }
 
-export async function readBookPages(env:Env,key:string,requested:number[],limit:number) {
+export async function readBookPages(env:Env,key:string,requested:number[],limit:number,expectedEtag?:string) {
   if (!(limit>0)) return;
-  const info=await env.LESSONS_BUCKET.head(key);
-  if (!info || !info.size || info.size>maxBookBytes) return;
+  const info=expectedEtag ? {etag:expectedEtag} : await env.LESSONS_BUCKET.head(key);
+  if(!info) return;
   const pages=[...new Set(requested.filter(n=>Number.isSafeInteger(n)&&n>0))].slice(0,3);
   if (!pages.length) return;
   const cacheKey='pdf-excerpt:v1:'+info.etag+':'+pages.join('-');
@@ -53,9 +53,13 @@ export async function readBookPages(env:Env,key:string,requested:number[],limit:
       if(ready)return ready;
     }
     const object=await env.LESSONS_BUCKET.get(key,{onlyIf:{etagMatches:info.etag}});
-    if (!object || !('body' in object) || object.size!==info.size) return;
+    if (!object || !('body' in object)) return;
+    if (!object.size || object.size>maxBookBytes || object.etag!==info.etag) {
+      await object.body.cancel();
+      return;
+    }
 
-    const bytes = new Uint8Array(info.size);
+    const bytes = new Uint8Array(object.size);
     const reader=object.body.getReader();
     let offset=0;
     try {
@@ -66,7 +70,7 @@ export async function readBookPages(env:Env,key:string,requested:number[],limit:
         offset+=chunk.value.length;
       }
     } finally { reader.releaseLock(); }
-    if (offset!==info.size) return;
+    if (offset!==object.size) return;
     const extract=await extractPages(bytes,pages,limit);
     if (extract && env.AI_CACHE && extract.pages.length===pages.length) {
       await env.AI_CACHE.put(cacheKey,extract.bytes,{expirationTtl:86400}).catch(()=>{});

@@ -324,10 +324,10 @@
       'chat.expand': 'Open sidebar',
       'chat.menu': 'Chat options',
       'chat.booksBack': 'Back to curricula',
-      'chat.booksLoading': 'Loading Iraqi curricula from R2...',
+      'chat.booksLoading': 'Loading your books…',
       'chat.booksSubjects': '{n} subjects',
       'chat.booksLessons': '{n} lessons',
-      'chat.booksExtracted': '{n} extracted lessons',
+      'chat.booksExtracted': '{n} index entries',
       'chat.booksPage': 'p.',
       'chat.booksOpenPdf': 'Open PDF',
       'chat.booksNoLessons': 'No lessons extracted for this subject yet.',
@@ -704,10 +704,10 @@
       'chat.expand': 'فتح القائمة',
       'chat.menu': 'خيارات المحادثة',
       'chat.booksBack': 'رجوع للمناهج',
-      'chat.booksLoading': 'جاري تحميل المناهج من R2...',
+      'chat.booksLoading': 'جاري تحميل كتب صفّك…',
       'chat.booksSubjects': '{n} مادة',
       'chat.booksLessons': '{n} درساً',
-      'chat.booksExtracted': '{n} دروس مستخرجة',
+      'chat.booksExtracted': '{n} مدخل في الفهرس',
       'chat.booksPage': 'ص.',
       'chat.booksOpenPdf': 'تحميل PDF',
       'chat.booksNoLessons': 'لم تُستخرج دروس لهذه المادة بعد.',
@@ -1074,10 +1074,10 @@
       'chat.expand': 'Seitenleiste öffnen',
       'chat.menu': 'Chat-Optionen',
       'chat.booksBack': 'Zurück zu den Lehrplänen',
-      'chat.booksLoading': 'Irakische Lehrpläne werden aus R2 geladen...',
+      'chat.booksLoading': 'Deine Schulbücher werden geladen…',
       'chat.booksSubjects': '{n} Fächer',
       'chat.booksLessons': '{n} Lektionen',
-      'chat.booksExtracted': '{n} extrahierte Lektionen',
+      'chat.booksExtracted': '{n} Einträge',
       'chat.booksPage': 'S.',
       'chat.booksOpenPdf': 'PDF öffnen',
       'chat.booksNoLessons': 'Für dieses Fach wurden noch keine Lektionen extrahiert.',
@@ -1213,7 +1213,7 @@
     ]
   };
 
-  /* English display names for the curriculum tree served from R2. The tree's
+  /* English display names for the curriculum tree served from D1. The tree's
      own values stay the source of truth (lesson titles, book pages and PDF
      content are never translated); this map only localizes UI labels such as
      stage, grade and subject names. Unknown names fall back to the original

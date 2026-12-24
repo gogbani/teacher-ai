@@ -1,3 +1,4 @@
+import { catalogIndex, schoolBundle } from './schoolCatalog';
 import { bioReader, editions, printedMap, retiredSource } from './editions';
 import type {
   Env,
@@ -8,7 +9,6 @@ import type {
   SubjectPromptPack,
 } from '../types';
 import {
-  GRADE_TO_R2,
   LEVEL_TO_STAGE,
   STAGE_LABELS,
   SUBJECT_SLUG_CANDIDATES,
@@ -66,7 +66,10 @@ export interface LoadSubjectBundleOptions {
   loadMarkdown?: boolean;
 }
 
-let indexCache: CachedIndex | null = null;
+// Cache completed D1 reads only. Worker streams and promises stay request-local.
+const schoolIndex = new WeakMap<D1Database,CachedIndex>();
+const schoolSubjects = new WeakMap<D1Database,Map<number,LoadedSubjectBundle>>();
+const schoolTtlMs=60_000;
 const subjectCache = new Map<string, LoadedSubjectBundle>();
 /** Keyed by sessionId|subjectPath (and grade/subject alias) for hot chat turns. */
 const sessionPackCache = new Map<string, { bundle: LoadedSubjectBundle; expiresAt: number }>();
@@ -116,23 +119,6 @@ function writeSessionPack(
     }
     sessionPackCache.set(key, { bundle, expiresAt });
   }
-}
-
-async function listBucketKeys(env: Env, prefix?: string): Promise<string[]> {
-  const keys: string[] = [];
-  let cursor: string | undefined;
-  do {
-    const listed = await env.LESSONS_BUCKET.list({
-      prefix: prefix || undefined,
-      cursor,
-      limit: 1000,
-    });
-    for (const obj of listed.objects) {
-      if (obj.key && !obj.key.endsWith('/')) keys.push(obj.key);
-    }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
-  return keys;
 }
 
 function isAuxBookName(name: string): boolean {
@@ -243,104 +229,17 @@ async function readObjectText(env: Env, key: string): Promise<string> {
   return obj ? obj.text() : '';
 }
 
-/** Discover the live R2 `lessons` tree: `<gradeFolder>/<subject>/{md,csv,pdf,imgs}`. */
 export async function getPromptFilesIndex(env: Env): Promise<PromptFilesIndex> {
-  const now = Date.now();
-  if (indexCache && indexCache.expiresAt > now) {
-    return indexCache.data;
-  }
-
-  // Shared catalog cache survives isolate eviction; R2 remains authoritative.
-  const cacheKey = 'curriculum:catalog:v5';
-  try {
-    const shared = await env.AI_CACHE?.get<PromptFilesIndex>(cacheKey, 'json');
-    if (shared?.version === 2 && Array.isArray(shared.files) && shared.files.length &&
-        Date.now() - Date.parse(shared.updatedAt) < CACHE_TTL_MS) {
-      indexCache = { data: shared, expiresAt: Date.parse(shared.updatedAt) + CACHE_TTL_MS };
-      return shared;
-    }
-  } catch { /* KV unavailable: discover directly from R2. */ }
-
-  const keys = await listBucketKeys(env);
-  const grouped = new Map<
-    string,
-    {
-      gradeFolder: string;
-      subject: string;
-      markdownFiles: string[];
-      csvFiles: string[];
-      pdfFiles: string[];
-      textFiles: string[];
-    }
-  >();
-
-  for (const key of keys) {
-    const parts = key.split('/');
-    if (parts.length < 3) continue;
-    const [gradeFolder, subject, ...rest] = parts;
-    if (!gradeFolder || !subject) continue;
-    if (rest[0] === 'imgs') continue;
-    const fileName = rest.join('/');
-    if (!fileName || fileName.includes('/') || retiredSource(key)) continue;
-
-    const mapKey = `${gradeFolder}/${subject}`;
-    if (!grouped.has(mapKey)) {
-      grouped.set(mapKey, {
-        gradeFolder,
-        subject,
-        markdownFiles: [],
-        csvFiles: [],
-        pdfFiles: [],
-        textFiles: [],
-      });
-    }
-    const bucket = grouped.get(mapKey)!;
-    const lower = fileName.toLowerCase();
-    if (lower.endsWith('.md')) bucket.markdownFiles.push(fileName);
-    else if (lower.endsWith('.csv')) bucket.csvFiles.push(fileName);
-    else if (lower.endsWith('.pdf')) bucket.pdfFiles.push(fileName);
-    else if (lower.endsWith('.txt')) bucket.textFiles.push(fileName);
-  }
-
-  const files: PromptIndexEntry[] = [];
-  for (const group of grouped.values()) {
-    const lock = lockForR2GradeFolder(group.gradeFolder);
-    const stage = lock?.stage || group.gradeFolder;
-    const className = lock?.className || group.gradeFolder;
-    const subjectPath = `${stage}/${className}/${group.subject}`;
-    const primaryMd = preferPrimaryFiles(group.markdownFiles);
-    files.push({
-      subjectPath,
-      r2Key: `${group.gradeFolder}/${group.subject}/`,
-      lessonCount: Math.max(primaryMd.length, group.csvFiles.length, 1),
-      gradeFolder: group.gradeFolder,
-      subject: group.subject,
-      markdownFiles: group.markdownFiles.sort((a, b) => a.localeCompare(b, 'ar')),
-      csvFiles: group.csvFiles.sort((a, b) => a.localeCompare(b, 'ar')),
-      pdfFiles: group.pdfFiles.sort((a, b) => a.localeCompare(b, 'ar')),
-      textFiles: group.textFiles.sort((a, b) => a.localeCompare(b, 'ar')),
-    });
-  }
-
-  files.sort((a, b) => a.subjectPath.localeCompare(b.subjectPath, 'ar'));
-  if (!files.length) {
-    throw new Error('No curriculum subjects found in R2 lessons bucket.');
-  }
-
-  const parsed: PromptFilesIndex = {
-    version: 2,
-    count: files.length,
-    updatedAt: new Date().toISOString(),
-    files,
-  };
-  indexCache = { data: parsed, expiresAt: now + CACHE_TTL_MS };
-  try {
-    await env.AI_CACHE?.put(cacheKey, JSON.stringify(parsed), { expirationTtl: Math.ceil(CACHE_TTL_MS / 1000) });
-  } catch { /* Cache failure must not prevent curriculum access. */ }
-  return parsed;
+  const cached=schoolIndex.get(env.DB);
+  if(cached && cached.expiresAt>Date.now()) return cached.data;
+  const data=await catalogIndex(env.DB);
+  schoolIndex.set(env.DB,{data,expiresAt:Date.now()+schoolTtlMs});
+  return data;
 }
 
 export interface CurriculumTreeSubject {
+  subjectId?: number;
+  bookCount?: number;
   subject: string;
   subjectPath: string;
   category: string;
@@ -348,6 +247,7 @@ export interface CurriculumTreeSubject {
 }
 
 export interface CurriculumTreeClass {
+  grade?: PromptIndexEntry['grade'];
   className: string;
   subjects: CurriculumTreeSubject[];
 }
@@ -357,22 +257,6 @@ export interface CurriculumTreeStage {
   labels: { ar: string; en: string; de: string };
   classes: CurriculumTreeClass[];
 }
-
-const STAGE_ORDER = ['الابتدائية', 'المتوسطة', 'الإعدادية'];
-const CLASS_ORDER = [
-  'الصف الأول',
-  'الصف الثاني',
-  'الصف الثالث',
-  'الصف الرابع',
-  'الصف الخامس',
-  'الصف السادس',
-  'الرابع علمي',
-  'الرابع أدبي',
-  'الخامس علمي',
-  'الخامس أدبي',
-  'السادس علمي',
-  'السادس أدبي',
-];
 
 export async function getCurriculumTree(env: Env): Promise<{
   totalSubjects: number;
@@ -395,26 +279,18 @@ export async function getCurriculumTree(env: Env): Promise<{
       subjectPath: item.subjectPath,
       category: inferSubjectCategory(subject),
       lessonCount: item.lessonCount,
+      subjectId:item.subjectId, bookCount:item.bookCount,
     });
   }
 
   const stages: CurriculumTreeStage[] = Array.from(stageMap.entries())
-    .sort(([a], [b]) => {
-      const ia = STAGE_ORDER.indexOf(a);
-      const ib = STAGE_ORDER.indexOf(b);
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-    })
     .map(([stage, classMap]) => ({
       stage,
       labels: STAGE_LABELS[stage] || { ar: stage, en: stage, de: stage },
       classes: Array.from(classMap.entries())
-        .sort(([a], [b]) => {
-          const ia = CLASS_ORDER.indexOf(a);
-          const ib = CLASS_ORDER.indexOf(b);
-          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-        })
         .map(([className, subjects]) => ({
           className,
+          grade:index.files.find(f=>f.subjectPath===subjects[0].subjectPath)?.grade,
           subjects: subjects.sort((a, b) => a.subject.localeCompare(b.subject, 'ar')),
         })),
     }));
@@ -445,10 +321,10 @@ export async function resolveSubjectEntry(
     if (exact) return exact;
     const normTarget = normalizeText(params.subjectPath);
     const fuzzy = index.files.find((f) => normalizeText(f.subjectPath) === normTarget);
-    if (fuzzy) return fuzzy;
+    return fuzzy ?? null;
   }
 
-  const mappedGrade = params.grade ? GRADE_TO_R2[params.grade] : undefined;
+  const mappedGrade = params.grade ? index.files.find(f=>f.grade?.id===params.grade)?.grade : undefined;
   const targetStage =
     params.stage || mappedGrade?.stage || (params.level ? LEVEL_TO_STAGE[params.level] : undefined);
   const targetClass = params.className || mappedGrade?.className;
@@ -457,12 +333,12 @@ export async function resolveSubjectEntry(
   if (targetStage) {
     const stageNorm = normalizeText(targetStage);
     const stagePool = pool.filter((f) => normalizeText(f.subjectPath.split('/')[0]) === stageNorm);
-    if (stagePool.length) pool = stagePool;
+    pool = stagePool;
   }
   if (targetClass) {
     const classNorm = normalizeText(targetClass);
     const classPool = pool.filter((f) => normalizeText(f.subjectPath.split('/')[1]) === classNorm);
-    if (classPool.length) pool = classPool;
+    pool = classPool;
   }
 
   if (params.subject) {
@@ -476,16 +352,7 @@ export async function resolveSubjectEntry(
       });
       if (match) return match;
     }
-    if (!(targetStage && targetClass)) {
-      for (const candidate of candidates) {
-        const candNorm = normalizeText(candidate);
-        const match = index.files.find((f) => {
-          const subjPart = normalizeText(f.subjectPath.split('/')[2] || '');
-          return subjPart === candNorm || subjPart.includes(candNorm);
-        });
-        if (match) return match;
-      }
-    }
+    return null;
   }
 
   if (params.queryText && pool.length > 0) {
@@ -564,6 +431,17 @@ export async function loadSubjectBundle(
   entry: PromptIndexEntry,
   opts: LoadSubjectBundleOptions = {},
 ): Promise<LoadedSubjectBundle> {
+  if(entry.subjectId){
+    let cache=schoolSubjects.get(env.DB);
+    if(!cache) schoolSubjects.set(env.DB,cache=new Map());
+    const hit=cache.get(entry.subjectId);
+    if(hit && hit.entry.subjectPath===entry.subjectPath && Date.now()-hit.loadedAt<schoolTtlMs) return hit;
+    const bundle=await schoolBundle(env.DB,entry);
+    if(cache.size>=MAX_CACHED_SUBJECTS) cache.delete(cache.keys().next().value!);
+    cache.set(entry.subjectId,bundle);
+    return bundle;
+  }
+  // Isolated legacy import helpers do not participate in catalog discovery.
   const sessionHit = readSessionPack({ ...opts, subjectPath: entry.subjectPath });
   if (sessionHit) return sessionHit;
 
@@ -746,6 +624,8 @@ export async function loadSubjectBundle(
 
 /** Restrict the prompt and retrieval to the selected book, including duplicate headings. */
 export function forLesson(bundle:LoadedSubjectBundle,lesson:LessonCatalogItem):LoadedSubjectBundle {
+  if(lesson.bookId) return {...bundle,pdfKey:lesson.pdfKey!,pack:{...bundle.pack,
+    lessonCatalog:[lesson],sourceDependencies:{books:bundle.pack.sourceDependencies?.books?.filter(b=>b.bookId===lesson.bookId)}}};
   if(!lesson.part && (!lesson.pdfKey || lesson.pdfKey===bundle.pdfKey)) return bundle;
   const markdownChunks = lesson.part && lesson.sourceMarkdown ? bundle.markdownChunks.filter(c=>c.file===lesson.sourceMarkdown) : bundle.markdownChunks;
   const pdfKey=lesson.pdfKey || bundle.pdfKey;
@@ -878,14 +758,6 @@ export function retrieveRelevantLessons(
   };
 }
 
-export function buildImageApiUrl(r2Key: string): string {
-  return `/api/r2/image?key=${encodeURIComponent(r2Key)}`;
-}
-
-export function buildPdfApiUrl(r2Key: string): string {
-  return `/api/r2/pdf?key=${encodeURIComponent(r2Key)}`;
-}
-
 export function toMatchedSources(
   bundle: LoadedSubjectBundle,
   retrieved: RetrievedLessonContext,
@@ -895,7 +767,6 @@ export function toMatchedSources(
     lessonPageName: m.lesson.lessonPageName.normalize('NFKC'),
     sourcePdfPage: m.lesson.sourcePdfPage,
     imagePath: m.lesson.imagePath,
-    imageUrl: m.fullImageR2Key ? buildImageApiUrl(m.fullImageR2Key) : undefined,
     bookDisplayName: m.lesson.bookDisplayName,
     score: Number(m.score.toFixed(2)),
   }));

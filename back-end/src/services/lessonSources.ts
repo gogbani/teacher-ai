@@ -1,5 +1,6 @@
 import type { Env, LessonCatalogItem, MatchedLessonSource } from '../types';
-import { buildPdfApiUrl, buildImageApiUrl, imageR2KeyForLesson, type LoadedSubjectBundle } from './curriculum';
+import { bookUrl } from './schoolCatalog';
+import { imageR2KeyForLesson, type LoadedSubjectBundle } from './curriculum';
 import { readBookPages } from './pdfPages';
 import { evidenceConfidence, type EvidenceItem } from './hybrid';
 
@@ -36,7 +37,7 @@ export async function lessonSources(env: Env, bundle: LoadedSubjectBundle, lesso
   let attachedPages:number[]=[];
   if (!outside && pdfKey && (mode==='always' || (mode!=='off' && (focus || visual || weak || !passages.length) && !extraImages.length))) {
     try {
-      const pdf=await readBookPages(env,pdfKey,requested,Math.min(6000000,Number(env.PDF_INLINE_MAX_BYTES || 6000000)));
+      const pdf=await readBookPages(env,pdfKey,requested,Math.min(6000000,Number(env.PDF_INLINE_MAX_BYTES || 6000000)),lesson.bookEtag);
       if (pdf) {
         documentDataUrl='data:application/pdf;base64,'+encode(pdf.bytes);
         attachedPages=pdf.pages;
@@ -49,13 +50,12 @@ export async function lessonSources(env: Env, bundle: LoadedSubjectBundle, lesso
     : '';
   const citedPages = [...new Set([...attachedPages,...(extraImages.length && lesson.imagePage ? [lesson.imagePage] : []),...ranked.filter(n=>!focus||n===focus)])];
   const matched: MatchedLessonSource = {
-    pdfUrl:pdfKey ? buildPdfApiUrl(pdfKey) : undefined,
+    pdfUrl:lesson.bookId ? bookUrl(lesson.bookId) : undefined,
     index:lesson.index,lessonPageName:lesson.lessonPageName,sourcePdfPage:page,
     sourcePages:citedPages.length ? citedPages : pages,imagePage:extraImages.length ? lesson.imagePage : undefined,
     imagePath: extraImages.length ? lesson.imagePath : undefined,
-    imageUrl: extraImages.length && key ? buildImageApiUrl(key) : undefined,
     bookDisplayName:lesson.bookDisplayName,score:evidence[0]?.finalScore
   };
-  return { matched, evidence, passages, page, attachmentNote, extraImages, documentDataUrl,
+  return { outside, matched, evidence, passages, page, attachmentNote, extraImages, documentDataUrl,
     available:!outside && Boolean((focus?ranked.includes(focus) && passages.length:passages.length) || extraImages.length || documentDataUrl) };
 }

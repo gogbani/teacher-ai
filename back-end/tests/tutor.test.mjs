@@ -99,20 +99,65 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
     for(const statement of statements) out.push(await statement.all());
     return out;
   }};
-  const prefix='الصف الاول ابتداىي/رياضيات/';
+  const {readFileSync}=await import('node:fs');
+  db.exec(readFileSync('migrations/0010_school_catalog.sql','utf8'));
+  db.exec(`
+    INSERT INTO school_classes VALUES ('primary-1','primary','الابتدائية','الصف الأول','الأول الابتدائي','Primary 1','Grundschule 1',1),
+      ('high-6-sci','high','الإعدادية','السادس علمي','السادس العلمي','Scientific','Naturwissenschaften',2),
+      ('high-6-lit','high','الإعدادية','السادس أدبي','السادس الأدبي','Literary','Literatur',3);
+    INSERT INTO school_subjects VALUES (1,'primary-1','رياضيات'),(2,'high-6-sci','الفيزياء'),(3,'high-6-lit','الأدب');
+    INSERT INTO school_books VALUES (1,1,'رياضيات','private/book.pdf','v1',10,1),
+      (2,2,'الفيزياء','private/physics.pdf','v1',10,1),(3,3,'الأدب','private/arts.pdf','v1',10,1);
+    INSERT INTO school_lessons VALUES (1,8,9,'الدرس الأول','index'),(1,10,10,'الدرس الثاني','manual'),
+      (2,9,9,'صفحة 9','page'),(3,7,7,'النثر','printed');
+  `);
+  const {PDFDocument}=await import('pdf-lib');
+  const pdf=await PDFDocument.create();
+  for(let i=0;i<10;i++)pdf.addPage();
+  const bytes=await pdf.save();
   const subjectPath='الابتدائية/الصف الأول/رياضيات';
-  const files=new Map([[prefix+'book.md','### الدرس الأول\n'+quote+'\n### الدرس الثاني\nمعلومات أخرى عن الدرس الثاني'],
-    [prefix+'book.csv','رقم,الصفحة,الموضوع,الصورة\n1,8,الوحدة / الدرس الأول,\n2,9,الوحدة / الدرس الأول,imgs/p.jpg\n3,10,الدرس الثاني,']]);
   const kv=new Map();
-  let embeddings=0;
-  const env={DB,VECTORIZE:{},AI:{run(){embeddings++;throw Error('unnecessary remote query');}},GEMINI_API_KEY:'test-only',AI_CACHE:{get:async k=>kv.has(k)?JSON.parse(kv.get(k)):null,put:async(k,v)=>kv.set(k,v)},
-    LESSONS_BUCKET:{list:async()=>({objects:[...files.keys()].map(key=>({key})),truncated:false}),get:async key=>files.has(key)?{text:async()=>files.get(key)}:null}};
+  let embeddings=0,reads=0;
+  const env={DB,VECTORIZE:{},AI:{run(){embeddings++;throw Error('unnecessary remote query');}},GEMINI_API_KEY:'test-only',
+    AI_CACHE:{get:async(k,mode)=>mode==='arrayBuffer'?kv.get(k)?.buffer:kv.has(k)?JSON.parse(kv.get(k)):null,put:async(k,v)=>kv.set(k,v)},
+    LESSONS_BUCKET:{get:async(key,opts)=>{
+      reads++;
+      assert.equal(key,'private/book.pdf');
+      assert.equal(opts.onlyIf.etagMatches,'v1');
+      const partial=opts.range?.get('range')==='bytes=0-3';
+      return {size:bytes.length,etag:'v1',range:partial?{offset:0,length:4}:undefined,
+        body:new Blob([partial?bytes.slice(0,4):bytes]).stream()};
+    }}};
   await api.ensureSchema(DB);
   db.prepare("INSERT INTO accounts(id,email,level,locked_stage,locked_class,locked_at) VALUES (?,?,?,?,?,?)")
     .run('1','pupil@example.invalid','school','الابتدائية','الصف الأول','2026-01-01');
   const cookie=(await api.issueSessionCookie(env,'1')).split(';')[0];
   const post=(path,body)=>api.app.fetch(new Request('https://example.invalid/api/'+path,{method:'POST',headers:{cookie,'content-type':'application/json'},
-    body:JSON.stringify({lang:'ar',lessonIndex:1,subjectPath,...body})}),env,{waitUntil(){}});
+    body:JSON.stringify({lang:'ar',lessonIndex:10008,subjectPath,...body})}),env,{waitUntil(){}});
+  const get=(path,headers={},who=cookie)=>api.app.fetch(new Request('https://example.invalid/api/'+path,
+    {headers:{cookie:who,...headers}}),env,{waitUntil(){}});
+  const classes=await (await get('curriculum/classes',{},'')).json();
+  assert.deepEqual(classes.classes.map(c=>c.id),['primary-1','high-6-sci','high-6-lit']);
+  for(const [id,name,sub] of [['high-6-sci','السادس علمي','الفيزياء'],['high-6-lit','السادس أدبي','الأدب']]){
+    db.prepare("INSERT INTO accounts(id,email,email_verified) VALUES (?,?,1)").run(id,id+'@example.invalid');
+    const branch=(await api.issueSessionCookie(env,id)).split(';')[0];
+    const onboard=await api.app.fetch(new Request('https://example.invalid/api/onboarding/curriculum',
+      {method:'POST',headers:{cookie:branch,'content-type':'application/json'},body:JSON.stringify({level:'school',classId:id})}),env,{waitUntil(){}});
+    assert.equal(onboard.status,200);
+    const tree=await (await get('curriculum',{},branch)).json();
+    assert.equal(tree.locked.className,name);
+    assert.deepEqual(tree.stages[0].classes[0].subjects.map(s=>s.subject),[sub]);
+  }
+  const detail=await (await get('curriculum/subject?path='+encodeURIComponent(subjectPath))).json();
+  assert.equal(detail.lessons[0].pdfUrl,'/api/books/1/pdf');
+  assert.doesNotMatch(JSON.stringify(detail),/private|pdfKey|storage_key|etag|r2Key/);
+  assert.equal((await get('books/2/pdf')).status,404);
+  assert.equal((await get('r2/pdf?key=ignored')).status,404);
+  assert.equal(reads,0);
+  const peek=await get('books/1/pdf',{range:'bytes=0-3'});
+  assert.equal(peek.status,206);
+  assert.equal(await peek.text(),'%PDF');
+  assert.match(peek.headers.get('cache-control'),/no-store/);
   // A cached clip does not spend a slot or require a provider call.
   const readKv=env.AI_CACHE.get;
   env.AI_CACHE.get=async (key,mode)=>mode==='arrayBuffer' && key.startsWith('tts:v3:')?new ArrayBuffer(64):null;
@@ -137,7 +182,9 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   const turn=await post('chat',{message:'احسب 2+2',stream:true});
   const stream=await turn.text();
   assert.match(stream,/event: done/); assert.doesNotMatch(stream,/BAD DRAFT|event: delta/);
-  assert.ok([...kv.values()].every(v=>!v.includes('BAD DRAFT')));
+  assert.ok([...kv.values()].every(v=>!String(v).includes('BAD DRAFT')));
+  assert.doesNotMatch(stream,/private\/|pdfKey|storage_key/);
+  assert.ok(sent[0].includes('application/pdf'));
   const done=JSON.parse(stream.split('event: done\ndata: ')[1].split('\n')[0]);
   assert.deepEqual(done.source.matchedLessons[0].sourcePages,[8,9]);
   assert.equal(done.source.matchedLessons[0].sourcePdfPage,undefined);

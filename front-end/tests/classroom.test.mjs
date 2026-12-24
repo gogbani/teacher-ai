@@ -204,3 +204,30 @@ test('pausing during an in-flight clip keeps its download for resume',async()=>{
   await new Promise(r=>setImmediate(r));assert.equal(plays,0);assert.ok(player.resume());
   assert.equal(plays,1);assert.equal(downloads,1);
 });
+
+test('catalog loads on demand, keeps the two sixth branches distinct and permits retry',async()=>{
+  const classes=[{id:'high-6-lit',className:'السادس أدبي'},{id:'high-6-sci',className:'السادس علمي'}];
+  const path='الإعدادية/السادس أدبي/التاريخ';
+  const tree={locked:{stage:'الإعدادية',className:classes[0].className},
+    stages:[{stage:'الإعدادية',classes:[{...classes[1],subjects:[{subject:'الفيزياء'}]},
+      {...classes[0],subjects:[{subject:'التاريخ'}]}]}]};
+  const requests=[],responses=[null,{classes},tree,null,{subjectPath:path,lessons:[{index:40003}]}];
+  const ctx={window:{},setTimeout,clearTimeout,AbortController,fetch:async url=>{
+    requests.push(url);const data=responses.shift();return {ok:!!data,json:async()=>({ok:true,...data})};
+  }};
+  vm.runInNewContext(js('lessons'),ctx);
+  const client=ctx.window.LysnaLessons;
+  assert.equal(requests.length,0);
+  assert.equal((await client.loadClasses()).length,0);
+  await Promise.all([client.loadClasses(),client.loadClasses()]);
+  assert.equal(requests.length,2);
+  assert.equal(client.gradeById('high-6'),undefined);
+  assert.equal(client.gradeById('high-6-lit').className,'السادس أدبي');
+  assert.equal(client.gradeById('high-6-sci').className,'السادس علمي');
+  const result=await client.loadCurriculum();
+  assert.equal(result.stages[0].classes.length,1);
+  assert.equal(result.stages[0].classes[0].subjects[0].subject,'التاريخ');
+  assert.equal(await client.loadSubject(path),null);
+  assert.equal((await client.loadSubject(path)).lessons[0].index,40003);
+  assert.ok(requests.every(url=>url.startsWith('/api/curriculum')));
+});

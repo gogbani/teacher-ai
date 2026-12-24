@@ -1,3 +1,4 @@
+import { availableClasses, bookForAccount, bookUrl, cleanMessageMetadata } from './services/schoolCatalog';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { Context } from 'hono';
@@ -28,14 +29,10 @@ import {
   readTestSession,
 } from './services/testAuth';
 import {
-  buildImageApiUrl,
-  buildPdfApiUrl,
-  auditSubjectBundle,
   getCurriculumTree,
   getPromptFilesIndex,
   imageR2KeyForLesson,
   loadSubjectBundle, forLesson,
-  r2KeyBelongsToLock,
   resolveSubjectEntry,
 } from './services/curriculum';
 import {
@@ -57,7 +54,6 @@ import {
   recordPracticeAttempt,
   updateAccountPasswordHash,
   updateSessionTitle,
-  upsertCurriculumBook,
   upsertStudent,
   verifyDbBinding,
 } from './services/db';
@@ -130,6 +126,7 @@ app.use(
 
 /** Paths that stay public (no lysna_session required). */
 const PUBLIC_API_PATHS = new Set([
+  '/api/curriculum/classes',
   '/api/health',
   '/api/signup',
   '/api/auth/login',
@@ -251,22 +248,6 @@ function curriculumAccessError(
   );
 }
 
-/* A PDF may only be downloaded when it belongs to a subject inside the
-   account's locked class. Bundles are cached by loadSubjectBundle. */
-async function isPdfKeyAllowed(
-  env: Env,
-  stage: string,
-  className: string,
-  key: string,
-): Promise<boolean> {
-  if (!r2KeyBelongsToLock(key, stage, className) || !/\.pdf$/i.test(key)) return false;
-  const index = await getPromptFilesIndex(env);
-  return index.files.some((entry) => {
-    const prefix = String(entry.r2Key || '').replace(/\/+$/, '');
-    return key.startsWith(`${prefix}/`) && (entry.pdfFiles || []).some((name) => key.endsWith(`/${name}`));
-  });
-}
-
 /* ---------------- local-only test sessions (never in production) ----------------
    Disabled unless TEST_AUTH=1 in the local environment; a normal build gets 404. */
 app.post('/__test/login', async (c) => {
@@ -294,8 +275,8 @@ app.get('/', (c) =>
       '/api/student',
       '/api/curriculum',
       '/api/curriculum/subject',
-      '/api/r2/image',
-      '/api/r2/pdf',
+      '/api/curriculum/classes',
+      '/api/books/:id/pdf',
       '/api/sessions',
       '/api/chat',
       '/api/lesson',
@@ -308,19 +289,19 @@ app.get('/api/health', async (c) => {
   await ensureSchema(c.env.DB);
   const dbOk = await checkDbHealth(c.env.DB);
   const binding = await verifyDbBinding(c.env.DB);
-  let r2Subjects = 0;
-  let r2Ok = false;
+  let totalSubjects=0, totalBooks=0, totalEntries=0, storageOk=false;
   try {
-    const idx = await getPromptFilesIndex(c.env);
-    r2Subjects = idx.count || idx.files.length;
-    r2Ok = true;
-  } catch {
-    r2Ok = false;
-  }
-
+    const idx=await getPromptFilesIndex(c.env);
+    totalSubjects=idx.files.length;
+    totalBooks=idx.files.reduce((n,s)=>n+(s.bookCount || 0),0);
+    totalEntries=idx.files.reduce((n,s)=>n+s.lessonCount,0);
+    const sample=await c.env.DB.prepare('SELECT storage_key,etag FROM school_books WHERE enabled=1 ORDER BY id LIMIT 1')
+      .first<{storage_key:string,etag:string}>();
+    storageOk=!!sample && (await c.env.LESSONS_BUCKET.head(sample.storage_key))?.etag===sample.etag;
+  } catch { /* Return a degraded health result. */ }
   return c.json({
-    ok: dbOk && binding.ok && r2Ok,
-    tutorVersion: 'verified-lesson-v9',
+    ok: dbOk && binding.ok && totalSubjects>0 && storageOk,
+    tutorVersion: 'verified-lesson-v10',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -330,11 +311,10 @@ app.get('/api/health', async (c) => {
       tables: binding.tables,
       error: binding.error,
     },
-    curriculumR2: { ok: r2Ok, bucket: 'lessons', totalSubjects: r2Subjects },
+    curriculum: {source:'D1',totalSubjects,totalBooks,totalEntries,storageSampleOk:storageOk},
     aiCache: {
       kv: Boolean(c.env.AI_CACHE),
       responsesBucket: Boolean(c.env.AI_RESPONSES),
-      responsesBucketName: 'lessons-response',
     },
     geminiConfigured: Boolean((c.env.GEMINI_API_KEY || '').trim()),
     primaryModel: c.env.GEMINI_MODEL,
@@ -577,6 +557,12 @@ app.post('/api/auth/logout', async (c) => {
   return c.json({ ok: true }, 200, { 'set-cookie': cookie });
 });
 
+app.get('/api/curriculum/classes', async c=>{
+  const classes=await availableClasses(c.env.DB);
+  c.header('Cache-Control','private, max-age=60');
+  return c.json({ok:true,classes});
+});
+
 app.post('/api/onboarding/curriculum', async (c) => {
   const account = await currentAccount(c);
   if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
@@ -584,14 +570,18 @@ app.post('/api/onboarding/curriculum', async (c) => {
   if (!body) return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
 
   const tree = await getCurriculumTree(c.env);
+  const grade=tree.stages.flatMap(s=>s.classes).find(cl=>cl.grade?.id===body.classId)?.grade;
+  if(body.classId!==undefined && (!grade || body.level==='university')) {
+    return c.json({ok:false,error:'Invalid class selection.'},400);
+  }
   const result = await lockCurriculumSelection(
     c.env,
     account.id,
     tree,
     {
       level: body.level === 'university' ? 'university' : 'school',
-      stage: typeof body.stage === 'string' ? body.stage : undefined,
-      className: typeof body.className === 'string' ? body.className : undefined,
+      stage: grade?.stage ?? (typeof body.stage === 'string' ? body.stage : undefined),
+      className: grade?.className ?? (typeof body.className === 'string' ? body.className : undefined),
     },
     { requireVerified: (c.env.REQUIRE_EMAIL_VERIFICATION || '').trim() === '1' },
   );
@@ -973,136 +963,49 @@ app.get('/api/curriculum/subject', async (c) => {
   });
 
   if (!entry) {
-    return c.json({ ok: false, error: 'Curriculum subject not found in R2.' }, 404);
+    return c.json({ ok: false, error: 'Subject not found in this class.' }, 404);
   }
 
   const bundle = await loadSubjectBundle(c.env, entry);
-  const book = bundle.pack.sourceDependencies?.books?.[0];
-  const audit = auditSubjectBundle(bundle);
-  const bookKey = (book?.markdownFile || '').replace(/\.md$/i, '') || bundle.entry.subject || bundle.entry.subjectPath;
-  c.executionCtx.waitUntil(
-    upsertCurriculumBook(c.env.DB, {
-      subjectPath: bundle.entry.subjectPath,
-      bookKey,
-      fileName: book?.markdownFile || '',
-      edition: audit.edition,
-      schoolYear: audit.schoolYear,
-      pages: audit.bookPages,
-      contentHash: await sha256Hex(`${bundle.markdownText}\n${bundle.csvText}`),
-    }).catch(() => {}),
-  );
-  const catalog = (bundle.pack.lessonCatalog || []).map((item) => {
-    const fullImgKey = imageR2KeyForLesson(bundle.entry, item.imagePath);
-    return {
-      index: item.index,
-      pdfUrl:item.pdfKey ? buildPdfApiUrl(item.pdfKey) : undefined,
-      part:item.part,
-      lessonPageName: item.lessonPageName.normalize('NFKC'),
-      sourcePdfPage: item.sourcePdfPage,
-      sourcePages: item.sourcePages,
-      imagePage: item.imagePage,
-      imagePath: item.imagePath,
-      imageUrl: fullImgKey ? buildImageApiUrl(fullImgKey) : undefined,
-      imageCaption: item.imageCaption,
-      bookDisplayName: item.bookDisplayName,
-    };
-  });
-
-  return c.json({
-    ok: true,
-    subjectPath: bundle.entry.subjectPath,
-    category: inferSubjectCategory(bundle.pack.label?.subject || ''),
-    label: bundle.pack.label,
-    book: {
-      authority: book?.authority || 'جمهورية العراق — وزارة التربية',
-      pdfSource: book?.pdfSource,
-      pdfPageCount: book?.pdfPageCount,
-      markdownFile: book?.markdownFile,
-      pdfKey: bundle.pdfKey,
-      pdfUrl: bundle.pdfKey ? buildPdfApiUrl(bundle.pdfKey) : undefined,
-    },
-    contentPolicySummary: bundle.pack.contentPolicy?.summary,
-    lessons: catalog,
-    quality: audit,
-  });
+  const books=(bundle.pack.sourceDependencies?.books || []).map(b=>({
+    bookId:b.bookId,authority:b.authority,pdfPageCount:b.pdfPageCount,pdfUrl:b.bookId ? bookUrl(b.bookId) : undefined
+  }));
+  const lessons=(bundle.pack.lessonCatalog || []).map(item=>({
+    index:item.index,bookId:item.bookId,part:item.part,lessonPageName:item.lessonPageName,
+    sourcePdfPage:item.sourcePdfPage,sourcePages:item.sourcePages,pageOnly:item.pageOnly,
+    pdfUrl:item.bookId ? bookUrl(item.bookId) : undefined
+  }));
+  c.header('Cache-Control','private, no-store');
+  return c.json({ok:true,subjectPath:entry.subjectPath,category:inferSubjectCategory(entry.subject || ''),
+    label:bundle.pack.label,grade:entry.grade,book:books[0],books,lessons});
 });
 
-app.get('/api/r2/image', async (c) => {
-  const key = (c.req.query('key') || '').trim();
-  if (
-    !key ||
-    key.includes('..') ||
-    !key.includes('/imgs/') ||
-    !/\.(jpe?g|png|webp)$/i.test(key)
-  ) {
-    return c.json({ ok: false, error: 'Invalid image key.' }, 400);
-  }
-
-  const account = await currentAccount(c);
-  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
-  const fullTree = await getCurriculumTree(c.env);
-  const access = accessForAccount(fullTree, account);
-  if (!access.allowed) return curriculumAccessError(c, access.reason);
-  if (!r2KeyBelongsToLock(key, access.stage, access.className)) {
-    return c.json({ ok: false, forbidden: true, error: 'This image is outside your locked curriculum.' }, 403);
-  }
-
-  const obj = await c.env.LESSONS_BUCKET.get(key);
-  if (!obj) {
-    return c.json({ ok: false, error: 'Lesson image not found.' }, 404);
-  }
-
-  const ext = key.split('.').pop()?.toLowerCase();
-  const contentType =
-    ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-
-  return new Response(obj.body, {
-    headers: {
-      'content-type': obj.httpMetadata?.contentType || contentType,
-      'cache-control': 'public, max-age=86400',
-    },
+app.get('/api/books/:id/pdf', async c=>{
+  const account=await currentAccount(c);
+  if (!account) return c.json({ok:false,signIn:true},401);
+  if(account.level!=='school' || !account.locked_at || !account.locked_stage || !account.locked_class)
+    return c.json({ok:false,forbidden:true},403);
+  const id=Number(c.req.param('id'));
+  if(!Number.isSafeInteger(id) || id<1) return c.notFound();
+  const book=await bookForAccount(c.env.DB,id,account.locked_stage,account.locked_class);
+  if(!book) return c.notFound();
+  const range=c.req.header('range');
+  if(range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range))return c.body(null,416);
+  const obj=await c.env.LESSONS_BUCKET.get(book.storage_key,{
+    onlyIf:{etagMatches:book.etag},range:range?c.req.raw.headers:undefined
   });
-});
-
-app.get('/api/r2/pdf', async (c) => {
-  const key = (c.req.query('key') || '').trim();
-  if (
-    !key ||
-    key.includes('..') ||
-    key.split('/').length < 3 ||
-    !/\.pdf$/i.test(key)
-  ) {
-    return c.json({ ok: false, error: 'Invalid PDF key.' }, 400);
-  }
-
-  const account = await currentAccount(c);
-  if (!account) return c.json({ ok: false, signIn: true, error: 'Authentication required.' }, 401);
-  const fullTree = await getCurriculumTree(c.env);
-  const access = accessForAccount(fullTree, account);
-  if (!access.allowed) return curriculumAccessError(c, access.reason);
-  if (!(await isPdfKeyAllowed(c.env, access.stage, access.className, key))) {
-    return c.json({ ok: false, forbidden: true, error: 'This book is outside your locked curriculum.' }, 403);
-  }
-
-  const rangeHeader = c.req.header('range');
-  const obj = await c.env.LESSONS_BUCKET.get(
-    key,
-    rangeHeader ? { range: c.req.raw.headers } : undefined,
-  );
-  if (!obj) {
-    return c.json({ ok: false, error: 'PDF book not found.' }, 404);
-  }
-
-  const fileName = key.split('/').pop() || 'book.pdf';
+  if(!obj) return c.notFound();
+  if(!('body' in obj))return c.json({ok:false,error:'Book edition changed.'},409);
+  const fileName = book.title+'.pdf';
   const headers = new Headers();
   headers.set('content-type', 'application/pdf');
   headers.set('accept-ranges', 'bytes');
-  headers.set('cache-control', 'public, max-age=86400');
+  headers.set('cache-control', 'private, no-store');
   headers.set('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`);
 
   if ('range' in obj && obj.range) {
-    const r = obj.range as { offset?: number; length?: number };
-    const start = r.offset ?? 0;
+    const r = obj.range as { offset?: number; length?: number; suffix?: number };
+    const start = r.offset ?? (r.suffix ? Math.max(0,obj.size-r.suffix) : 0);
     const len = r.length ?? obj.size - start;
     headers.set('content-range', `bytes ${start}-${start + len - 1}/${obj.size}`);
     headers.set('content-length', String(len));
@@ -1156,7 +1059,9 @@ app.get('/api/sessions/:id', async (c) => {
   if (await sessionOwnedByAnotherAccount(c, data.session)) {
     return c.json({ ok: false, error: 'Session not found.' }, 404);
   }
-  return c.json({ ok: true, ...data });
+  return c.json({ok:true,session:data.session,messages:data.messages.map(m=>({
+    ...m,metadata_json:cleanMessageMetadata(m.metadata_json)
+  }))});
 });
 
 app.delete('/api/sessions/:id', async (c) => {
@@ -1182,6 +1087,10 @@ async function lessonEvidence(env:Env,bundle:Awaited<ReturnType<typeof loadSubje
   lessonIndex:number,query:string,stage:string,className:string,
   timings?:Record<string,number>,sse?:SseSend) {
   const options={bundle,lessonIndex,query,topK:6};
+  if(bundle.entry.subjectId) {
+    if(timings)timings.vectorize=0;
+    return [];
+  }
   const local=buildRerankedEvidence(options);
   if (timings) timings.vectorize=0;
   const direct=local.filter(e=>e.kind==='lesson');
@@ -1231,7 +1140,7 @@ async function executeTutorTurn(
       ? body.email.trim()
       : '';
   const level = typeof body.level === 'string' ? body.level.trim() : '';
-  const grade = typeof body.grade === 'string' ? body.grade.trim() : '';
+  const grade = account?.locked_class || '';
   const className = typeof body.className === 'string' ? body.className.trim() : '';
   const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
   let subjectPath = typeof body.subjectPath === 'string' ? body.subjectPath.trim() : '';
@@ -1307,8 +1216,7 @@ async function executeTutorTurn(
     });
   }
 
-  /* D1 locked curriculum wins over client-supplied grade/class so R2
-     resolution always targets the locked grade folder in bucket lessons. */
+  // An old local signup hint must never override the D1 class and branch.
   const effectiveLevel = account?.level || level || student?.level || '';
   const effectiveGrade = grade || student?.grade || '';
   const effectiveStage = account?.locked_stage || '';
@@ -1385,7 +1293,7 @@ async function executeTutorTurn(
     return { status: 400, payload };
   }
 
-  // Resolve subject path for Vectorize filter + light prompt pack (not full .md when vectors hit)
+  // Resolve the logical path inside the locked D1 curriculum.
   const entry = await resolveSubjectEntry(c.env, {
     subjectPath: subjectPath || undefined,
     stage: effectiveStage || undefined,
@@ -1399,7 +1307,7 @@ async function executeTutorTurn(
   if (!entry || entry.subjectPath!==subjectPath || !canReadSubjectPath(entry.subjectPath, {
     allowed:true,stage:account.locked_stage,className:account.locked_class
   })) {
-    const payload = { ok:false,needLesson:true,error:'Choose a book in your class.' };
+    const payload = { ok:false,needLesson:true,error:lang==='ar'?'اختَر كتاباً من صفّك للمتابعة.':'Choose a book in your class.' };
     if (sse) await sse('error',payload);
     return {status:404,payload};
   }
@@ -1468,7 +1376,7 @@ async function executeTutorTurn(
     JSON.stringify({
       event: 'tutor_sources',
       pdfAttached: Boolean(documentDataUrl),
-      pdfKey: bundle?.pdfKey || null,
+      bookId:chosen.bookId,
       mdChars: bundle?.markdownText.length || 0,
       csvChars: bundle?.csvText.length || 0,
       mdMatches: passages.length,
@@ -1479,7 +1387,7 @@ async function executeTutorTurn(
   );
 
   /* Bind pack to the durable session id for the next turns in this chat. */
-  if (bundle && session.id && session.id !== sessionIdHint) {
+  if (bundle && !entry.subjectId && session.id && session.id !== sessionIdHint) {
     await loadSubjectBundle(c.env, bundle.entry, {
       sessionId: session.id,
       grade: effectiveGrade,
@@ -1519,6 +1427,14 @@ async function executeTutorTurn(
   if (!sources.available) {
     await reconcileAiTokens(c.env.DB,account.id,estimatedBudget,0);
     const ar = lang === 'ar';
+    if (chosen.bookId) {
+      const outside = sources.outside;
+      const payload = {ok:false, needLesson:outside, error:outside
+        ? ar ? 'هذه الصفحة خارج الدرس. ابحث برقمها في فهرس الكتاب.' : 'Select this PDF page from the book index.'
+        : ar ? 'تعذّر فتح صفحة الكتاب. أعد المحاولة أو اختر صفحة أخرى.' : 'Could not open this textbook page. Retry or choose another page.'};
+      if (sse) await sse('error',payload);
+      return {status:outside?400:503,payload};
+    }
     const refusal: TutorResponsePayload = {
       title: topic || (ar ? 'لا يوجد مصدر كافٍ' : 'Not enough source material'),
       reply: ar
@@ -1601,7 +1517,7 @@ async function executeTutorTurn(
     completion = await callGeminiCached(
       c.env,
       {
-        systemPrompt: optimized.systemPrompt + '\n' + sources.attachmentNote + '\n' + teachingPlan(plan,task) + (isLessonStart ? '\nBegin the selected lesson.' : ''),
+        systemPrompt: optimized.systemPrompt + '\n' + sources.attachmentNote + '\n' + teachingPlan(plan,task) + (isLessonStart ? '\nTeach the first useful idea visible on the selected page now. Use a concrete example appropriate for this grade. Skip introductions.' : ''),
         reasoning: task.intent==='proof' ? 'HIGH' : task.difficult ? 'MEDIUM' : task.confused ? 'LOW' : undefined,
         userTextPrompt: optimized.userTextPrompt,
         imageDataUrl,
@@ -1673,8 +1589,7 @@ async function executeTutorTurn(
   parsed.source = {
     subjectPath: entry.subjectPath, stage: effectiveStage, className: effectiveClass,
     subject: bundle.pack.label?.subject || '', bookDisplayName: matched.bookDisplayName,
-    pdfKey: bundle.pdfKey || undefined,
-    pdfUrl: bundle.pdfKey ? buildPdfApiUrl(bundle.pdfKey) : undefined,
+    pdfUrl: matched.pdfUrl,
     matchedLessons: [matched],
   };
   for (const block of parsed.blocks) {
@@ -1846,7 +1761,7 @@ async function handlePractice(
     return fail(400,lang==='ar'?'أرسل السؤال ومحاولتك بما لا يزيد عن 20 خطوة.':'Send the question and up to 20 solution steps.');
   }
   const versionKeys=[bundle.pdfKey,imageR2KeyForLesson(entry,chosen.imagePath)].filter((key):key is string=>!!key);
-  const editionTag=await Promise.all(versionKeys.map(async key=>[key,(await c.env.LESSONS_BUCKET.head?.(key))?.etag]));
+  const editionTag=chosen.bookEtag || await Promise.all(versionKeys.map(async key=>[key,(await c.env.LESSONS_BUCKET.head?.(key))?.etag]));
   const revision=await sha256Hex(JSON.stringify([chosen.lessonPageName,bundle.pdfKey,chosen.sourcePages,bundle.markdownText,bundle.csvText,editionTag]));
   const questionId=typeof body.exerciseId==='string' ? body.exerciseId : '';
   const issued=action==='check' ? await c.env.DB.prepare(`SELECT id,answer,source_revision FROM issued_exercises

@@ -113,6 +113,10 @@ async function handleApiRequest(
   env: Env,
   url: URL,
 ): Promise<Response> {
+  // The browser can request authorized book IDs, never storage or maintenance endpoints.
+  if (/^\/api\/(?:r2|admin)(?:\/|$)/i.test(url.pathname)) {
+    return jsonResponse({ok:false},404);
+  }
   if (url.pathname === "/api/health" && (request.method === "GET" || request.method === "HEAD")) {
     return jsonResponse({
       ok: true,

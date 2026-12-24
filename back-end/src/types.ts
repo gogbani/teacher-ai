@@ -95,6 +95,9 @@ export interface MessageRecord {
 }
 
 export interface PromptIndexEntry {
+  subjectId?:number;
+  bookCount?:number;
+  grade?:{id:string;level:string;stage:string;className:string;labels:{ar:string;en:string;de:string}};
   subjectPath: string;
   r2Key: string;
   lessonCount: number;
@@ -116,6 +119,9 @@ export interface PromptFilesIndex {
 }
 
 export interface LessonCatalogItem {
+  bookId?:number;
+  bookEtag?:string;
+  pageOnly?:boolean;
   pdfKey?: string;
   sourceMarkdown?: string;
   part?: string;
@@ -150,6 +156,7 @@ export interface SubjectPromptPack {
   lessonCatalog?: LessonCatalogItem[];
   sourceDependencies?: {
     books?: Array<{
+      bookId?:number;
       pdfSource?: string;
       markdownFile?: string;
       pdfPageCount?: number;

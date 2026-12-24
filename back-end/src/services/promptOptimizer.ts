@@ -210,12 +210,12 @@ export function buildOptimizedTutorPrompt(options: {
     'Preserve numbers, units, scientific terms and negation when resolving dialect or follow-ups. If ambiguous, ask one focused clarification using the reply schema. Explain all essential intermediate operations in order. Use Latin variables and Western digits in left-to-right formulas.',
     modeDirective(mode),
     lessonIndex || lessonTopic ? 'Stay in this lesson. For a different lesson request a new chat. '+
-      JSON.stringify({subject:bundle?.pack.label?.subject,lessonIndex,title:lessonTopic || topic,book:bundle?.pdfKey?.split('/').pop()}) : '',
+      JSON.stringify({subject:bundle?.pack.label?.subject,lessonIndex,title:lessonTopic || topic,book:bundle?.pack.lessonCatalog?.find(l=>l.index===lessonIndex)?.bookDisplayName}) : '',
   ].filter(Boolean);
 
   if (bundle) {
     systemParts.push(groundingRulesDirective(lang));
-    if (hasPdfDocument) systemParts.push('Read the official PDF excerpt. Honor original page mapping and printed wording, symbols and numbers.');
+    if (hasPdfDocument) systemParts.push('Read the official PDF excerpt. The title is a navigation hint only. Use the actual page even if its title differs. Keep original symbols, numbers and units. If it is a cover or a blank page, ask for a teaching page.');
     const hasEvidence = Boolean(evidence && evidence.length);
     const hasVectors = Boolean(vectorChunks && vectorChunks.length > 0);
     const hasR2 = Boolean(retrieved && retrieved.matched.length > 0);
@@ -287,7 +287,7 @@ export function buildOptimizedTutorPrompt(options: {
 
     if (!hasEvidence && !hasVectors && !hasR2 && !hasPdfDocument) {
       systemParts.push(`\n${missingCoverageDirective(lang)}`);
-    } else if (!strong) {
+    } else if (!strong && !hasPdfDocument) {
       systemParts.push(`\n${missingCoverageDirective(lang, { soft: true })}`);
     }
   } else if (vectorChunks && vectorChunks.length > 0) {
@@ -379,7 +379,7 @@ export function buildPracticePrompt(options: {
     options;
 
   const contextLines: string[] = [
-    'You are Lysna, a patient Iraqi curriculum teacher generating or grading practice for one pupil. Study the pupil, use creative classroom language, and stay strictly grounded in the official sources (PDF, CSV, TXT/MD, IMGS) from R2, answered through Cloudflare AI Gateway.',
+    'You are Lysna, a patient Iraqi curriculum teacher generating or grading practice for one pupil. Study the pupil, use creative classroom language, and stay strictly grounded in the attached official curriculum pages.',
     languageDirective(lang),
     pupilStudyDirective(lang, pupil, []),
     creativeResponseDirective(),
@@ -388,7 +388,8 @@ export function buildPracticePrompt(options: {
 
   if (bundle) {
     contextLines.push(
-      `R2 subject folder: ${bundle.entry.r2Key} | markdown/txt: ${[...(bundle.entry.markdownFiles || []), ...(bundle.entry.textFiles || [])].join(', ')} | csv: ${(bundle.entry.csvFiles || []).join(', ')} | pdf: ${(bundle.entry.pdfFiles || []).join(', ')}`,
+      'Use only the actual attached lesson pages or verified excerpts. Treat catalog titles as navigation hints.',
+      JSON.stringify({subject:bundle.entry.subject,book:bundle.pack.lessonCatalog?.[0]?.bookDisplayName}),
     );
     if (bundle.pack.contentPolicy) {
       contextLines.push(

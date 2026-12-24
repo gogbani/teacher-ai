@@ -34,7 +34,7 @@ export type CurriculumAccess =
   | { allowed: false; reason: 'university' | 'missing-selection' | 'invalid-selection' };
 
 /**
- * Validate a school selection against the real R2 catalogue.
+ * Validate a school selection against the D1 catalogue.
  * University students never choose a school grade.
  */
 export function validateSelection(

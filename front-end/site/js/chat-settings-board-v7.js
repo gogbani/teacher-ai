@@ -1,4 +1,4 @@
-/* LYSNA chat page behaviour: live AI tutor via OpenRouter + R2 curricula + D1 sessions,
+/* LYSNA chat page behaviour: live AI tutor via Cloudflare AI Gateway + D1 curricula + D1 sessions,
    whiteboard rendering (steps, formulas, tables, diagrams, textbook images),
    drawer, settings, study timer, and board drawing. */
 (function () {
@@ -101,6 +101,7 @@
       if (res && res.ok && res.data && res.data.account) {
         accountState = res.data.account;
         applyAccountAccess();
+        if (books && !books.hidden && !bookState.tree) openBooks();
         resumeExercise();
         // Opening the chat page must not automatically open the book picker.
         return;
@@ -129,7 +130,7 @@
     return Boolean(sessionState.subjectPath && sessionState.lessonIndex);
   }
   function maybeRequireLessonStart() {
-    if (!schoolPupilNeedsLesson() || sessionState.sessionId || hasLessonZone()) { return; }
+    if ((accountState && !schoolPupilNeedsLesson()) || sessionState.sessionId || hasLessonZone()) { return; }
     openRequiredLessonPicker();
   }
   function showLessonZoneChip() {
@@ -808,6 +809,7 @@
         return;
       }
       if (res && res.data && res.data.needLesson) {
+        bookState.tree = null;
         openRequiredLessonPicker();
       }
       var errMsg = (res && res.data && res.data.error) || (lang() === 'ar'
@@ -1338,7 +1340,7 @@
   }
   syncLayer();
 
-  /* ---------- lesson sheet: dynamic AI whiteboard + diagrams + R2 images ---------- */
+  /* ---------- lesson sheet: dynamic AI whiteboard + diagrams + book sources ---------- */
   var sheet = document.getElementById('sheet');
   var sheetCardLabel = document.getElementById('sheetCardLabel');
   var sheetCardBody = document.getElementById('sheetCardBody');
@@ -2651,7 +2653,7 @@
   }
   renderCaptionState();
 
-  /* ---------- R2 curricula picker ---------- */
+  /* ---------- School curriculum picker ---------- */
   var books = document.getElementById('books');
   var booksTitle = document.getElementById('booksTitle');
   var booksSub = document.getElementById('booksSub');
@@ -2676,9 +2678,28 @@
     if (greet) { greet.textContent = T('chat.pickLessonStart'); }
   }
 
-  function signupGrade() {
-    var saved = getSignupProfile();
-    return saved && saved.grade ? saved.grade : '';
+  var catalogRequest = 0;
+  function catalogError(retry) {
+    booksBody.innerHTML = '';
+    booksSub.textContent = pick({ar:'تعذّر تحميل الفهرس',en:'Could not load this catalog',de:'Katalog nicht verfügbar'});
+    var button = document.createElement('button');
+    button.className = 'btn btn-outline';
+    button.type = 'button';
+    button.textContent = pick({ar:'إعادة المحاولة',en:'Retry',de:'Erneut versuchen'});
+    button.onclick = retry;
+    booksBody.appendChild(button);
+  }
+  async function openSubject(subj) {
+    var request = ++catalogRequest;
+    bookState.selectedSubjectObj = subj;
+    bookState.subjectDetail = null;
+    bookState.selectedLessonIndex = null;
+    renderBooks();
+    var detail = await L.loadSubject(subj.subjectPath);
+    if (request !== catalogRequest || books.hidden || bookState.selectedSubjectObj !== subj) return;
+    if (!detail) { catalogError(function () { openSubject(subj); }); return; }
+    bookState.subjectDetail = detail;
+    renderBooks();
   }
 
   var SUBJ_BG = {
@@ -2759,7 +2780,8 @@
       showToast(T('chat.curriculaUnavailable'));
       return;
     }
-    if (!bookState.requiredStart) { bookState.requiredStart = false; }
+    var request = ++catalogRequest;
+    booksBack.hidden = true;
     bookState.selectedSubjectObj = null;
     bookState.subjectDetail = null;
     bookState.selectedLessonIndex = null;
@@ -2770,7 +2792,13 @@
 
     /* No confirmed curriculum: send the student to onboarding instead of
        showing any catalogue (the server would refuse it anyway). */
-    if (!accountState || !accountState.onboarded) {
+    if (!accountState) {
+      booksTitle.textContent = T('chat.modeBooks');
+      booksSub.textContent = T('chat.booksLoading');
+      booksBody.innerHTML = '';
+      return;
+    }
+    if (!accountState.onboarded) {
       booksTitle.textContent = T('chat.modeBooks');
       booksSub.textContent = '';
       booksBody.innerHTML = '';
@@ -2786,37 +2814,23 @@
       return;
     }
 
-    if (!bookState.tree) {
-      booksTitle.textContent = T('chat.modeBooks');
-      booksSub.textContent = T('chat.booksLoading');
-      booksBody.innerHTML = '';
-      L.loadCurriculum().then(function (tree) {
-        bookState.tree = tree;
-        if (tree && tree.stages && tree.stages.length) {
-          var target = L.r2TargetForGrade(signupGrade());
-          var st = target
-            ? tree.stages.find(function (s) { return s.stage === target.stage; })
-            : null;
-          st = st || tree.stages[0];
-          bookState.selectedStage = st.stage;
-          var cl = target && st.classes
-            ? st.classes.find(function (c) { return c.className === target.className; })
-            : null;
-          cl = cl || (st.classes && st.classes[0]);
-          bookState.selectedClass = cl ? cl.className : '';
-        }
-        renderBooks();
-      });
-    } else {
+    if (bookState.tree && Date.now() - bookState.loadedAt < 60000) { renderBooks(); return; }
+    booksTitle.textContent = T('chat.modeBooks');
+    booksSub.textContent = T('chat.booksLoading');
+    booksBody.innerHTML = '';
+    L.loadCurriculum().then(function (tree) {
+      if (books.hidden || request !== catalogRequest) return;
+      bookState.tree = tree;
+      if (!tree) { catalogError(openBooks); return; }
+      bookState.loadedAt = Date.now();
+      bookState.selectedStage = tree.locked.stage;
+      bookState.selectedClass = tree.locked.className;
       renderBooks();
-    }
+    });
   }
 
   function closeBooks() {
-    if (bookState.requiredStart && !hasLessonZone()) {
-      showToast(T('chat.pickLessonRequired'));
-      return;
-    }
+    ++catalogRequest;
     bookState.requiredStart = false;
     books.hidden = true;
     app.classList.remove('books-open');
@@ -2826,6 +2840,7 @@
   document.getElementById('booksModeBtn').addEventListener('click', openBooks);
   document.getElementById('booksClose').addEventListener('click', closeBooks);
   booksBack.addEventListener('click', function () {
+    ++catalogRequest;
     bookState.selectedSubjectObj = null;
     bookState.subjectDetail = null;
     bookState.selectedLessonIndex = null;
@@ -2848,45 +2863,10 @@
           : null;
       }
       if (stObj && clObj) {
-        booksSub.textContent = CL('stage', stObj.stage) + ' · ' + CL('className', clObj.className)
+        booksSub.textContent = (clObj.grade ? pick(clObj.grade.labels) : CL('stage', stObj.stage) + ' · ' + CL('className', clObj.className))
           + ' · ' + T('chat.booksSubjects').replace('{n}', (clObj.subjects || []).length);
 
-        /* A locked account gets a read-only label and no switchers. */
-        var lockedSel = L.getLockedSelection ? L.getLockedSelection() : null;
-        booksSub.classList.toggle('is-locked', Boolean(lockedSel));
-        if (!lockedSel) {
-        var tabs = document.createElement('div');
-        tabs.className = 'books-tabs';
-        bookState.tree.stages.forEach(function (s) {
-          var tb = document.createElement('button');
-          tb.type = 'button';
-          tb.className = 'books-tab' + (s.stage === stObj.stage ? ' is-active' : '');
-          tb.textContent = CL('stage', s.stage);
-          tb.addEventListener('click', function () {
-            bookState.selectedStage = s.stage;
-            bookState.selectedClass = s.classes[0] ? s.classes[0].className : '';
-            renderBooks();
-          });
-          tabs.appendChild(tb);
-        });
-        booksBody.appendChild(tabs);
-
-        var clsWrap = document.createElement('div');
-        clsWrap.className = 'books-classes';
-        stObj.classes.forEach(function (c) {
-          var cp = document.createElement('button');
-          cp.type = 'button';
-          cp.className = 'books-class-pill' + (c.className === clObj.className ? ' is-active' : '');
-          cp.textContent = CL('className', c.className);
-          cp.addEventListener('click', function () {
-            bookState.selectedClass = c.className;
-            renderBooks();
-          });
-          clsWrap.appendChild(cp);
-        });
-        booksBody.appendChild(clsWrap);
-        }
-
+        booksSub.classList.add('is-locked');
         var grid = document.createElement('div');
         grid.className = 'book-grid';
         (clObj.subjects || []).forEach(function (subj) {
@@ -2914,59 +2894,18 @@
           sm.className = 'book-count';
           sm.textContent = subj.lessonCount;
           b.appendChild(sm);
-          b.addEventListener('click', function () {
-            bookState.selectedSubjectObj = subj;
-            bookState.subjectDetail = null;
-            bookState.selectedLessonIndex = null;
-            renderBooks();
-            if (window.LysnaApi && window.LysnaApi.getSubjectDetail) {
-              window.LysnaApi.getSubjectDetail(subj.subjectPath).then(function (res) {
-                if(bookState.selectedSubjectObj!==subj || books.hidden)return;
-                if (res && res.ok && res.data && res.data.ok) {
-                  bookState.subjectDetail = res.data;
-                  renderBooks();
-                }
-              });
-            }
-          });
+          b.addEventListener('click', function () { openSubject(subj); });
           grid.appendChild(b);
         });
         booksBody.appendChild(grid);
       } else {
-        /* Fallback static tiles if offline */
-        var stageFallback = L.stageForGrade(signupGrade());
-        booksSub.textContent = T('chat.stageGeneric');
-        var fGrid = document.createElement('div');
-        fGrid.className = 'book-grid';
-        var ids = stageFallback ? L.stages[stageFallback] : ['math', 'physics', 'chemistry', 'biology', 'arabic', 'english'];
-        ids.forEach(function (id) {
-          var subj = L.subjects[id];
-          var b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'book-tile subj-' + subj.icon;
-          b.innerHTML = '<span class="subj-art">' + (SUBJ_ART[subj.icon] || SUBJ_ART.math) + '</span>';
-          b.insertAdjacentHTML('afterbegin', (SUBJ_BG[subj.icon] || SUBJ_BG.math).replace('<svg', '<svg class="subj-bg"'));
-          var s = document.createElement('strong');
-          s.textContent = pick(subj.name);
-          b.appendChild(s);
-          if (subj.name && subj.name.en && subj.name.en !== s.textContent) {
-            var fsub = document.createElement('span');
-            fsub.className = 'book-sub';
-            fsub.textContent = subj.name.en;
-            b.appendChild(fsub);
-          }
-          b.addEventListener('click', function () {
-            bookState.selectedSubjectObj = { subject: pick(subj.name), subjectPath: '', category: id };
-            renderBooks();
-          });
-          fGrid.appendChild(b);
-        });
-        booksBody.appendChild(fGrid);
+        catalogError(openBooks);
       }
     } else {
       var selSubj = bookState.selectedSubjectObj;
       booksTitle.textContent = CL('subject', selSubj.subject);
-      booksSub.textContent = selSubj.subjectPath || T('chat.typeTopic');
+      booksSub.textContent = '';
+      if (!bookState.subjectDetail) { booksSub.textContent = T('chat.booksLoading'); return; }
 
       if (bookState.subjectDetail) {
         var det = bookState.subjectDetail;
@@ -2974,10 +2913,11 @@
         metaCard.className = 'book-meta-card';
         var leftMeta = document.createElement('div');
         var mTitle = document.createElement('strong');
-        mTitle.textContent = (det.label && det.label.className ? CL('className', det.label.className) + ' — ' : '')
+        mTitle.textContent = (det.grade ? pick(det.grade.labels) + ' — ' : '')
           + CL('subject', selSubj.subject);
         var mSub = document.createElement('span');
-        mSub.textContent = (det.book && det.book.pdfPageCount ? det.book.pdfPageCount + ' ' + T('chat.booksPage') + ' · ' : '')
+        var pageTotal = (det.books || [det.book]).reduce(function(n,b){return n + (b.pdfPageCount || 0);},0);
+        mSub.textContent = (pageTotal ? pageTotal + ' ' + T('chat.booksPage') + ' · ' : '')
           + (det.lessons ? T('chat.booksExtracted').replace('{n}', det.lessons.length) : '');
         leftMeta.appendChild(mTitle);
         leftMeta.appendChild(mSub);
@@ -3000,26 +2940,33 @@
       var tInput = document.createElement('input');
       tInput.className = 'book-topic-input';
       tInput.type = 'text';
-      tInput.placeholder = T('chat.topicPlaceholder');
+      tInput.placeholder = pick({ar:'ابحث بعنوان الدرس أو رقم صفحة PDF',en:'Search by lesson or PDF page',de:'Lektion oder PDF-Seite suchen'});
+      tInput.setAttribute('aria-label',tInput.placeholder);
+      var rows = [], requestedPage = 0;
 
       if (bookState.subjectDetail && Array.isArray(bookState.subjectDetail.lessons) && bookState.subjectDetail.lessons.length) {
         var list = document.createElement('div');
         list.className = 'book-lessons-list';
-        bookState.subjectDetail.lessons.forEach(function (les) {
+        var parts = det.books && det.books.length > 1;
+        det.lessons.slice().sort(function(a,b){return Number(a.pageOnly)-Number(b.pageOnly);}).forEach(function (les) {
           var item = document.createElement('button');
           item.type = 'button';
           item.className = 'book-lesson-item' + (bookState.selectedLessonIndex === les.index ? ' is-selected' : '');
           var pg = document.createElement('span');
           pg.className = 'book-lesson-pg';
-          pg.textContent = T('chat.booksPage') + (les.sourcePdfPage || les.index);
+          pg.textContent = T('chat.booksPage') + ' ' + les.sourcePdfPage +
+            (les.sourcePages.length>1 ? '–' + les.sourcePages[les.sourcePages.length-1] : '');
           var nm = document.createElement('span');
-          nm.textContent = (les.part && /الجزء/.test(les.part)?(/الثاني/.test(les.part)?'٢ · ':'١ · '):'')+les.lessonPageName;
+          nm.textContent = (parts && les.part && !les.pageOnly ? les.part + ' · ' : '') + les.lessonPageName;
+          rows.push({el:item, text:nm.textContent, pages:les.sourcePages});
           item.appendChild(pg);
           item.appendChild(nm);
           item.addEventListener('click', function () {
             bookState.selectedLessonIndex = les.index;
-            if(les.pdfUrl && pdfLink)pdfLink.href=les.pdfUrl+(les.sourcePdfPage?'#page='+les.sourcePdfPage:'');
-            tInput.value = les.lessonPageName;
+            c.disabled = d.disabled = false;
+            var focus = requestedPage && les.sourcePages.includes(requestedPage) ? requestedPage : 0;
+            if(les.pdfUrl && pdfLink) pdfLink.href=les.pdfUrl+'#page='+(focus || les.sourcePdfPage);
+            tInput.value = focus ? pick({ar:'صفحة ',en:'Page ',de:'Seite '})+focus+' · '+les.part : les.lessonPageName;
             list.querySelectorAll('.book-lesson-item').forEach(function (el) { el.classList.remove('is-selected'); });
             item.classList.add('is-selected');
           });
@@ -3046,11 +2993,40 @@
       d.type = 'button';
       d.textContent = T('chat.startBoard');
       d.addEventListener('click', function () { startLesson('board', tInput.value); });
-      tInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { startLesson('chat', tInput.value); } });
-      if (bookState.requiredStart) {
-        tInput.placeholder = T('chat.pickLessonRequired');
-        tInput.readOnly = true;
+      c.disabled = d.disabled = true;
+      function searchKey(value) {
+        return value.trim().toLowerCase().normalize('NFKC').replace(/[أإآ]/g,'ا').replace(/[ً-ٟ]/g,'')
+          .replace(/[٠-٩۰-۹]/g,function (n) {return String(n.charCodeAt(0) & 15);});
       }
+      var empty = document.createElement('p');
+      empty.className = 'book-empty';
+      empty.textContent = pick({ar:'ماكو نتيجة. جرّب رقم صفحة من الكتاب.',en:'No match. Try a PDF page number.',de:'Keine Treffer. PDF-Seite eingeben.'});
+      empty.hidden = true;
+      wrap.appendChild(empty);
+      tInput.addEventListener('input', function () {
+        bookState.selectedLessonIndex = null;
+        c.disabled = d.disabled = true;
+        var q = searchKey(tInput.value);
+        var number = /^(?:(?:ال)?صفح[ةه]|ص|page|seite)?\s*(\d+)$/.exec(q);
+        requestedPage = number ? Number(number[1]) : 0;
+        var count = 0;
+        rows.forEach(function (row) {
+          row.el.classList.remove('is-selected');
+          var match = number ? row.pages.includes(Number(number[1])) : searchKey(row.text).includes(q);
+          row.el.style.display = match ? '' : 'none';
+          if (match) count++;
+        });
+        empty.hidden = count !== 0;
+        if (list) list.scrollTop = 0;
+      });
+      tInput.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        if (!c.disabled) startLesson('chat', tInput.value);
+        else {
+          var shown = rows.filter(function(row){return row.el.style.display !== 'none';});
+          if (shown.length === 1) shown[0].el.click();
+        }
+      });
       btns.appendChild(c);
       btns.appendChild(d);
       wrap.appendChild(tInput);
@@ -3063,7 +3039,7 @@
   function startLesson(where, typed) {
     var selSubj = bookState.selectedSubjectObj || { subject: '', subjectPath: '' };
     var chosenLessonIdx = bookState.selectedLessonIndex;
-    if (schoolPupilNeedsLesson() && (!selSubj.subjectPath || !chosenLessonIdx)) {
+    if (!selSubj.subjectPath || !chosenLessonIdx) {
       showToast(T('chat.pickLessonRequired'));
       return;
     }
@@ -3170,7 +3146,11 @@
         }
         return;
       }
-      var errMsg = (res && res.data && res.data.error) || T('chat.lessonReply').replace('{topic}', topicName);
+      if (res && res.data && res.data.needLesson) {
+        bookState.tree = null;
+        openRequiredLessonPicker();
+      }
+      var errMsg = (res && res.data && res.data.error) || pick({ar:'تعذّر فتح الدرس. أعد المحاولة.',en:'Could not start this lesson. Retry.',de:'Lektion erneut öffnen.'});
       if (onBoard) { showToast(errMsg); }
       else if (liveMsg) { liveMsg.textContent = errMsg; }
       else { addMsg('tutor', errMsg); }

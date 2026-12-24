@@ -11,7 +11,7 @@
    The browser keeps a local hint under "lysna-signup" as:
      { email, level, grade, at }
    where level is primary | middle | high | university | postgraduate | other
-   and grade is e.g. "primary-4", "middle-2", "high-6", "university-3",
+   and grade is e.g. "primary-4", "middle-2", "high-6-lit", "university-3",
    "masters", "phd", or "" when the stage is "other".
    The account and locked curriculum live in the backend D1 database.
    ========================================================================== */
@@ -21,21 +21,9 @@
   var loginMode = document.body.dataset.authMode === 'login';
   var STORAGE_KEY = 'lysna-signup';
 
-  /* Grade options per stage (Iraqi school system):
-     primary 1-6, intermediate (middle) 1-3, preparatory (high) 4-6,
-     university years 1-6, postgraduate degrees. Each entry is
-     [stored value, i18n key]; labels live in js/i18n.js. */
+  // Only non-school choices are local. School labels and branch IDs come from D1.
   var GRADES = {
-    primary: [
-      ['primary-1', 'su.g.p1'], ['primary-2', 'su.g.p2'], ['primary-3', 'su.g.p3'],
-      ['primary-4', 'su.g.p4'], ['primary-5', 'su.g.p5'], ['primary-6', 'su.g.p6']
-    ],
-    middle: [
-      ['middle-1', 'su.g.m1'], ['middle-2', 'su.g.m2'], ['middle-3', 'su.g.m3']
-    ],
-    high: [
-      ['high-4', 'su.g.h4'], ['high-5', 'su.g.h5'], ['high-6', 'su.g.h6']
-    ],
+    primary: [], middle: [], high: [],
     university: [
       ['university-1', 'su.g.u1'], ['university-2', 'su.g.u2'], ['university-3', 'su.g.u3'],
       ['university-4', 'su.g.u4'], ['university-5', 'su.g.u5'], ['university-6', 'su.g.u6']
@@ -144,8 +132,30 @@
 
   /* Build the grade option buttons for the chosen stage. Rebuilt on
      language change too, so the labels follow the active dictionary. */
-  function buildGradeOptions() {
-    var list = GRADES[answers.level] || [];
+  function gradeLabel(id) {
+    var grade = window.LysnaLessons.gradeById(id);
+    return grade ? grade.labels[document.documentElement.lang] || grade.labels.ar : t(gradeKeyFor(id),id);
+  }
+  var gradeRequest = 0;
+  async function buildGradeOptions() {
+    var request = ++gradeRequest;
+    var level = answers.level;
+    var list = GRADES[level] || [];
+    if (['primary','middle','high'].includes(level)) {
+      gradeBox.textContent = '…';
+      var grades = await window.LysnaLessons.loadClasses();
+      if (request !== gradeRequest || level !== answers.level) return;
+      list = grades.filter(function (g) { return g.level === level; }).map(function (g) { return [g.id]; });
+      if (!list.length) {
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'auth-option';
+        retry.textContent = ({ar:'تعذّر تحميل الصفوف. أعد المحاولة',de:'Klassen erneut laden'})[document.documentElement.lang] || 'Retry loading classes';
+        retry.onclick = buildGradeOptions;
+        gradeBox.replaceChildren(retry);
+        return;
+      }
+    }
     gradeBox.innerHTML = '';
     list.forEach(function (entry) {
       var btn = document.createElement('button');
@@ -153,7 +163,7 @@
       btn.type = 'button';
       btn.setAttribute('data-grade', entry[0]);
       var label = document.createElement('span');
-      label.textContent = t(entry[1], entry[0]);
+      label.textContent = gradeLabel(entry[0]);
       btn.appendChild(label);
       btn.insertAdjacentHTML('beforeend', CHECK_SVG);
       btn.addEventListener('click', function () {
@@ -176,7 +186,7 @@
       [t('su.sumLevel', 'School stage'), t(LEVEL_KEYS[answers.level] || '', answers.level)]
     ];
     if (answers.grade) {
-      rows.push([t('su.sumGrade', 'Grade'), t(gradeKeyFor(answers.grade), answers.grade)]);
+      rows.push([t('su.sumGrade', 'Grade'), gradeLabel(answers.grade)]);
     }
     summaryBox.innerHTML = '';
     rows.forEach(function (row) {
@@ -204,12 +214,11 @@
       rows.push([t('su.sumLevel', 'School stage'), t(LEVEL_KEYS[answers.level] || '', answers.level)]);
       confirmNote.textContent = t('su.uniNote', 'You will have Chat and the Whiteboard, but school curricula will not appear.');
     } else {
-      var target = window.LysnaLessons && LysnaLessons.r2TargetForGrade
-        ? LysnaLessons.r2TargetForGrade(answers.grade)
-        : null;
-      confirmSelection = target ? { level: 'school', stage: target.stage, className: target.className } : null;
+      var target = window.LysnaLessons.gradeById(answers.grade);
+      confirmSelection = target && target.level === answers.level
+        ? {level:'school', classId:target.id, stage:target.stage, className:target.className} : null;
       rows.push([t('su.sumLevel', 'School stage'), t(LEVEL_KEYS[answers.level] || '', answers.level)]);
-      if (answers.grade) { rows.push([t('su.sumGrade', 'Grade'), t(gradeKeyFor(answers.grade), answers.grade)]); }
+      if (answers.grade) { rows.push([t('su.sumGrade', 'Grade'), gradeLabel(answers.grade)]); }
       confirmNote.textContent = t('su.confirmNote', 'This choice cannot be changed by you later.');
     }
     rows.forEach(function (row) {
