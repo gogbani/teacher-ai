@@ -408,6 +408,24 @@ test('production routes lesson, independent review and voice through the authent
   assert.equal(calls.length,3);
 });
 
+test('voice keeps a long Gemini TTS deadline and retries with a fresh signal',async t=>{
+  const signals=[];
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    signals.push(opts.signal);
+    if(signals.length===1)return Response.json({error:{message:'languageCode is not supported'}},{status:400});
+    return Response.json({candidates:[{content:{parts:[{inlineData:{data:'AAAA',mimeType:'audio/L16;codec=pcm;rate=24000'}}]}}]});
+  });
+  const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'local',AI_GATEWAY_ID:'lysna',
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_TTS_MODEL:'gemini-2.5-flash-preview-tts'};
+  assert.equal(api.ttsTimeoutMs(env),25000);
+  assert.equal(api.ttsTimeoutMs({...env,GEMINI_TTS_TIMEOUT_MS:'18000'}),18000);
+  const result=await api.callGeminiTts(env,{text:'الجمع'});
+  assert.equal(result.data,'AAAA');
+  assert.equal(signals.length,2);
+  assert.ok(signals.every(signal=>signal instanceof AbortSignal && !signal.aborted));
+  assert.notEqual(signals[0],signals[1]);
+});
+
 test('a gateway redirect never forwards either request to another host',async t=>{
   const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'local',AI_GATEWAY_ID:'lysna',
     GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-2.5-flash'};

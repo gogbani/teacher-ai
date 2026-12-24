@@ -130,6 +130,20 @@ test('unavailable narration requests the fallback once, without starting another
   assert.equal(failed,1);assert.equal(requests,1);
 });
 
+test('slow Gemini TTS replies are not aborted by the old short timer',()=>{
+  let abortMs=0;
+  const ctx={window:{setTimeout(fn,ms){abortMs=ms;return 1;},clearTimeout(){}},AbortController,fetch:()=>new Promise(()=>{})};
+  vm.runInNewContext(js('tts-gemini-v1'),ctx);
+  ctx.window.LysnaGeminiTts.speak('مرحبا');
+  assert.ok(abortMs>=26000,String(abortMs));
+});
+test('board narration waits for the slow TTS reply before falling back to browser speech',()=>{
+  const board=js('chat-settings-board-v7');
+  const idx=board.indexOf("if (narrationAudioToken === ttsToken && narrationState === 'starting')");
+  assert.ok(idx>0);
+  assert.match(board.slice(idx,idx+400),/\}, 30000\);/);
+});
+
 function streamApi(wire,keepOpen=false){
   const ctx={window:{setTimeout,clearTimeout},TextDecoder,AbortController,fetch:async(_,opts)=>new Response(
     new ReadableStream({start(c){

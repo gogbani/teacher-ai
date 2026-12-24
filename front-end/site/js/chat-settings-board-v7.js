@@ -1857,7 +1857,7 @@
           if (window.LysnaGeminiTts) window.LysnaGeminiTts.stop();
           speakWithBrowser();
         }
-      }, 12500);
+      }, 30000);
       startWritingFollowLoop();
     } else {
       speakWithBrowser();

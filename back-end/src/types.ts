@@ -21,6 +21,8 @@ export interface Env {
   GEMINI_FALLBACK_MODELS?: string;
   /** Gemini Flash TTS model (default gemini-2.5-flash-preview-tts). */
   GEMINI_TTS_MODEL?: string;
+  /** Per-attempt abort budget for Gemini TTS in ms (default 25000). */
+  GEMINI_TTS_TIMEOUT_MS?: string;
   /** Prebuilt TTS voice (default Kore). */
   GEMINI_TTS_VOICE?: string;
   /** BCP-47 language for TTS (default ar-IQ, Iraqi Arabic). */

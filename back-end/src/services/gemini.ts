@@ -46,6 +46,8 @@ interface GeminiResponse {
 // 3xx as a failed attempt and never forward gateway credentials to Location.
 const DEFAULT_DIRECT_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const DEFAULT_TIMEOUT_MS = 180_000;
+/** Gemini Flash TTS regularly takes 6-9 s and can exceed 10 s under load. */
+const DEFAULT_TTS_TIMEOUT_MS = 25_000;
 
 function buildModelCandidates(env: Env): string[] {
   const rawList: string[] = [];
@@ -166,6 +168,12 @@ function requestTimeoutMs(env: Env): number {
   const n = Number(env.GEMINI_REQUEST_TIMEOUT_MS || DEFAULT_TIMEOUT_MS);
   if (!Number.isFinite(n) || n < 30_000) return DEFAULT_TIMEOUT_MS;
   return Math.min(Math.floor(n), 300_000);
+}
+
+export function ttsTimeoutMs(env: Env): number {
+  const n = Number(env.GEMINI_TTS_TIMEOUT_MS || DEFAULT_TTS_TIMEOUT_MS);
+  if (!Number.isFinite(n) || n < 5_000) return DEFAULT_TTS_TIMEOUT_MS;
+  return Math.min(Math.floor(n), 60_000);
 }
 
 function buildThinkingConfig(env: Env, model: string): Record<string, unknown> | undefined {
@@ -748,8 +756,9 @@ export async function callGeminiTts(
   const baseUrl = resolveBaseUrl(env);
   const errors: string[] = [];
 
-  // Retries share a deadline so the browser can still use its fallback.
-  const audioSignal=AbortSignal.timeout(9500);
+  // Each attempt gets a fresh deadline: the previous 9.5 s shared signal
+  // aborted healthy Gemini TTS calls and left retries already aborted.
+  const timeoutMs=ttsTimeoutMs(env);
   for (const model of models) {
     const tryOnce = async (withLanguage: boolean) => {
       const speechConfig: Record<string, unknown> = {
@@ -769,7 +778,7 @@ export async function callGeminiTts(
           omitProviderKey: gateway,
         }),
         body: JSON.stringify(body),
-        signal: audioSignal,
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const data = (await res.json().catch(() => null)) as GeminiResponse | null;
       if (!res.ok) {

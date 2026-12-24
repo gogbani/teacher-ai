@@ -18,7 +18,7 @@
   function requestAudio(body) {
     var controller = new AbortController();
     if(clips.has(body))return {body:body,controller:controller,audio:Promise.resolve(clips.get(body))};
-    var timeout=global.setTimeout && global.setTimeout(function(){controller.abort();},13000);
+    var timeout=global.setTimeout && global.setTimeout(function(){controller.abort();},30000);
     var audio = fetch('/api/tts', {
       method:'POST',signal:controller.signal,headers:{'content-type':'application/json'},
       credentials:'same-origin',body:body
