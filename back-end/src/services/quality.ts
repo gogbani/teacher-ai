@@ -13,6 +13,7 @@ export type QualityPolicy = {
   referenceAnswer?:string;
   finalRequired?: boolean;
   sourceNote?: string;
+  imageKey?: string;
 };
 
 type ObjectValue = Record<string, unknown>;
@@ -20,6 +21,44 @@ const object = (x: unknown): x is ObjectValue => !!x && typeof x === 'object' &&
 const text = (x: unknown): x is string => typeof x === 'string' && !!x.trim();
 const clean = (s: string) => s.normalize('NFKC').replace(/\s+/g,' ').trim();
 const errorTypes = ['concept','method','arithmetic','unit','notation','incomplete','other','none'];
+
+// Constrain the board's JSON at generation time. The source, arithmetic,
+// final step and independent review still have to pass after parsing.
+const str={type:'string'}, bool={type:'boolean'};
+const strings={type:'array',items:str}, numbers={type:'array',items:{type:'number'}};
+const boardSchema={
+  type:'object',additionalProperties:false,
+  properties:{
+    unavailable:bool,title:str,reply:str,introSpeech:str,steps:strings,
+    blocks:{type:'array',items:{
+      type:'object',required:['type','speech'],additionalProperties:false,
+      properties:{
+        type:{type:'string',enum:['text','heading','formula','diagram','table','accent']},
+        order:{type:'integer'},column:{type:'integer'},text:str,speech:str,formula:str,
+        circlePart:str,isFinal:bool,accentKind:str,image_key:str,
+        diagram:{type:'object',properties:{kind:str,title:str,labels:strings,values:numbers,xValues:numbers}},
+        table:{type:'object',properties:{headers:strings,rows:{type:'array',items:strings}}}
+      }
+    }},
+    implicit_question:str,implicit_answer:str,illustration_prompt:str,sourceQuote:str
+  }
+};
+
+// An attachment identifier is metadata, never a citation or a board type.
+// Keep a caption as ordinary text and restrict image references to this lesson.
+export function normalizeLessonDraft(raw:string, imageKey?:string):string {
+  const draft=parse(raw);
+  if(!draft || !Array.isArray(draft.blocks))return raw;
+  for(const b of draft.blocks){
+    if(!object(b))continue;
+    if(b.image_key!==imageKey)delete b.image_key;
+    if(b.type==='image_key' && text(b.text) && !b.formula && !b.table && !b.diagram){
+      b.type='text';
+      if(!text(b.speech))b.speech=b.text;
+    }
+  }
+  return JSON.stringify(draft);
+}
 
 export function qualityInstruction(p: QualityPolicy) {
   return [
@@ -175,10 +214,14 @@ export async function verifiedCompletion(env: Env, params: Request, policy: Qual
   }
   try {
     for (let attempt=0; attempt<2; attempt++) {
-      const draft = await generate(attempt===0 ? params : {
-        ...params, temperature: 0, maxTokens: Math.min(8192,(params.maxTokens ?? 2000)+1800),
+      const base=policy.kind==='tutor' ? {...params,responseJsonSchema:boardSchema} : params;
+      const draft = await generate(attempt===0 ? base : {
+        ...base, temperature: 0, maxTokens: Math.min(8192,(params.maxTokens ?? 2000)+1800),
         systemPrompt: params.systemPrompt + '\nRegenerate a complete, more concise answer from scratch. Fix this validation failure: ' + issue
       });
+      if(policy.kind==='tutor' && draft.finishReason==='STOP'){
+        draft.content=normalizeLessonDraft(draft.content,policy.imageKey);
+      }
       issue = draft.finishReason!=='STOP' ? 'interrupted response' : validate(draft.content,policy) || '';
       if (issue === 'insufficient evidence') break;
       if (!issue && policy.review) {
@@ -205,6 +248,7 @@ export async function verifiedCompletion(env: Env, params: Request, policy: Qual
       }
       if (!issue) return {...draft, content:JSON.stringify(parse(draft.content)), promptTokens, completionTokens, latencyMs:Date.now()-started, generationMs, reviewMs, repaired:attempt>0};
     }
+    console.warn(JSON.stringify({event:'tutor_validation_failed',kind:policy.kind,reason:issue}));
     throw new QualityError(issue,promptTokens+completionTokens);
   } catch (err) {
     if (err instanceof QualityError) throw err;

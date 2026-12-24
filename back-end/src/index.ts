@@ -320,7 +320,7 @@ app.get('/api/health', async (c) => {
 
   return c.json({
     ok: dbOk && binding.ok && r2Ok,
-    tutorVersion: 'verified-lesson-v8',
+    tutorVersion: 'verified-lesson-v9',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -1614,7 +1614,7 @@ async function executeTutorTurn(
       },
       {
         waitUntil:job=>c.executionCtx.waitUntil(job),
-        quality: { kind:'tutor', review, passages, page, sourceNote:topic+' '+sources.attachmentNote, finalRequired: task.intent==='calculation' || task.intent==='proof' },
+        quality: { kind:'tutor', review, passages, page, imageKey:sources.matched.imagePath, sourceNote:topic+' '+sources.attachmentNote, finalRequired: task.intent==='calculation' || task.intent==='proof' },
         endpoint,
         sessionId: session.id,
         subjectPath: bundle?.entry.subjectPath || null,

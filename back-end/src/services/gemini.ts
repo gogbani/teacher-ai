@@ -92,6 +92,24 @@ export function routeModelsForQuestion(env: Env, routing: QuestionRouting): stri
 
 // Only remember transient provider failures. Never put user data here.
 const coolingUntil = new Map<string,number>();
+// Share definitive model-removal responses between isolates for six hours.
+// The marker contains only a deadline, never a prompt, answer, key or user ID.
+const removedTtl=6*3600;
+function removedKey(env:Env,model:string){
+  return 'gateway:removed:v1:'+env.CLOUDFLARE_ACCOUNT_ID+':'+env.AI_GATEWAY_ID+':'+model;
+}
+const checkedAt=new Map<string,number>();
+async function checkRemovedModel(env:Env,base:string,model:string){
+  if(!env.AI_CACHE || !isAiGatewayUrl(base))return;
+  const key=base+'|'+model, now=Date.now();
+  if((coolingUntil.get(key)||0)>now || (checkedAt.get(key)||0)>now)return;
+  checkedAt.set(key,now+60000);
+  try{
+    const until=Number(await env.AI_CACHE.get(removedKey(env,model)));
+    if(until>now)coolingUntil.set(key,Math.min(until,now+removedTtl*1000));
+  }catch{ /* Try the primary when KV is unavailable. */ }
+}
+
 function modelOrder(base:string, candidates:string[]) {
   const now=Date.now();
   const available=candidates.filter(m=>(coolingUntil.get(base+'|'+m) || 0)<=now);
@@ -183,6 +201,7 @@ function buildRequestBody(
     temperature?: number;
     reasoning?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
     groundedCurriculum?: boolean;
+    responseJsonSchema?: Record<string,unknown>;
   },
   options?: { omitThinking?: boolean },
 ): Record<string, unknown> {
@@ -213,6 +232,7 @@ function buildRequestBody(
     maxOutputTokens: params.maxTokens ?? 1800,
   };
   if (!options?.omitThinking) {
+    if(params.responseJsonSchema)generationConfig.responseJsonSchema=params.responseJsonSchema;
     const tc = buildThinkingConfig(params.reasoning ? { ...env, GEMINI_THINKING_LEVEL: params.reasoning } : env, model);
     if (tc) generationConfig.thinkingConfig = tc;
   }
@@ -400,6 +420,7 @@ export async function callGemini(
     temperature?: number;
     reasoning?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
     groundedCurriculum?: boolean;
+    responseJsonSchema?: Record<string,unknown>;
     /** When true (default), use streamGenerateContent. */
     stream?: boolean;
     deadline?:number;
@@ -424,6 +445,7 @@ export async function callGemini(
   const errors: string[] = [];
   const timeoutMs = requestTimeoutMs(env);
 
+  if(candidates.length>1)await checkRemovedModel(env,baseUrl,candidates[0]);
   const order=modelOrder(baseUrl,candidates);
   const complex=params.reasoning==='HIGH' || params.reasoning==='MEDIUM';
   for (const model of order) {
@@ -462,10 +484,11 @@ export async function callGemini(
       if (!res.ok) {
         const errData = (await res.json().catch(() => null)) as GeminiResponse | null;
         const msg = errData?.error?.message || `HTTP ${res.status}`;
-        if (isThinkingConfigError(res.status, msg)) {
+        if (isThinkingConfigError(res.status, msg) ||
+            (res.status===400 && params.responseJsonSchema && /schema|constraint/i.test(msg))) {
           console.warn(
             JSON.stringify({
-              event: 'gemini_retry_without_thinking',
+              event: 'gemini_retry_without_optional_config',
               model,
               viaGateway,
               status: res.status,
@@ -474,7 +497,15 @@ export async function callGemini(
           );
           res = await sendFetch(true);
         } else {
-          if (res.status===404) coolingUntil.set(healthKey,Date.now()+60000);
+          if (res.status===404) {
+            const removed=/no longer available|no longer supported|has been retired/i.test(msg);
+            const until=Date.now()+(removed?removedTtl:60)*1000;
+            coolingUntil.set(healthKey,until);
+            if(removed && viaGateway && env.AI_CACHE){
+              try{await env.AI_CACHE.put(removedKey(env,model),String(until),{expirationTtl:removedTtl});}
+              catch{ /* The isolate still skips the retired route. */ }
+            }
+          }
           if (res.status===429 || res.status>=500) {
             const seconds=Number(res.headers.get('retry-after'));
             coolingUntil.set(healthKey,Date.now()+1000*Math.min(120,Math.max(5,seconds || 30)));

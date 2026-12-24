@@ -312,7 +312,7 @@ export function buildOptimizedTutorPrompt(options: {
   systemParts.push(`
 Return one JSON object only. Omit unused optional fields and filler.
 {"title":"lesson","reply":"direct answer in 1-3 sentences","introSpeech":"short opening","steps":["short step summaries"],"blocks":[{"type":"text","order":1,"column":1,"text":"one idea","speech":"short spoken explanation","isFinal":true}],"implicit_question":"brief check","implicit_answer":"hidden answer"}
-Each block uses only the fields it needs. Text, heading and accent use text. Formula uses formula and optional circlePart. Table uses table:{headers,rows}. Diagram uses diagram:{kind,title,labels,values,xValues}. Optional image_key must be supplied with this lesson. Optional illustration_prompt is one English sentence for an essential illustration.
+Each block uses only the fields it needs. Text, heading and accent use text. Formula uses formula and optional circlePart. Table uses table:{headers,rows}. Diagram uses diagram:{kind,title,labels,values,xValues}. Allowed block types are text, heading, formula, table, diagram and accent. image_key is an optional field on a text block, never a type. Omit it unless the exact image key is supplied. Never invent a page filename. Optional illustration_prompt is one English sentence for an essential illustration.
 Keep ordinary answers compact. Use more blocks when needed to complete a full explanation or derivation. Never skip solution steps.
 - Cite the selected lesson by name. Include a page only when a single verified page is explicitly provided.
 - ${mode==='quick' ? 'Use 3-5 concise steps and blocks.' : 'Answer the actual question. Use 3-8 steps, up to 16 focused blocks for a full lesson. Include intermediate work and finish the solution.'}

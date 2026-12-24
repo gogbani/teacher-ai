@@ -421,3 +421,61 @@ test('a gateway redirect never forwards either request to another host',async t=
   assert.ok(calls.length>=2);
   for(const call of calls) assert.deepEqual(call,['https://gateway.ai.cloudflare.com','manual']);
 });
+
+test('a board caption with an invented file name keeps its text for independent verification',async()=>{
+  const block={type:'image_key',text:'انظر إلى الصفحة ٨',image_key:'page1.png',order:1};
+  const draft={...valid,blocks:[block,...valid.blocks]};
+  const runs=[];
+  const result=await api.verifiedCompletion({},request,policy,async(_,req)=>{
+    runs.push(req);return answer(runs.length===1?draft:{valid:true});
+  });
+  assert.equal(runs.length,2);
+  assert.equal(runs[0].responseJsonSchema.properties.blocks.items.properties.type.enum.includes('image_key'),false);
+  assert.equal(runs[1].responseJsonSchema,undefined);
+  const normalized=JSON.parse(result.content).blocks[0];
+  assert.deepEqual(normalized,{type:'text',text:block.text,speech:block.text,order:1});
+  assert.deepEqual(JSON.parse(runs[1].userTextPrompt).draft.blocks[0],normalized);
+  for(const patch of [{text:'صفحة ٩'},{text:'2+2=5'},{text:''}]){
+    const body={...draft,blocks:[{...block,...patch},...valid.blocks]};
+    assert.ok(api.validate(api.normalizeLessonDraft(JSON.stringify(body)),policy));
+  }
+  const supported=api.normalizeLessonDraft(JSON.stringify(draft),'page1.png');
+  assert.equal(JSON.parse(supported).blocks[0].image_key,'page1.png');
+  assert.ok(api.validate(api.normalizeLessonDraft('{"title":"partial"'),policy));
+});
+
+test('a retired model uses a gateway fallback for generation and review, including on cold starts',async t=>{
+  const keys=new Map(),calls=[];
+  const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'test-retired',AI_GATEWAY_ID:'lysna',
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-2.5-flash',
+    AI_CACHE:{get:async k=>keys.get(k),put:async(k,v,o)=>{keys.set(k,v);assert.equal(o.expirationTtl,21600);}}};
+  t.mock.method(globalThis,'fetch',async url=>{
+    calls.push(url);
+    if(url.includes('gemini-2.5-flash:'))return Response.json({error:{message:'Model no longer available'}},{status:404});
+    const text=JSON.stringify(calls.length%2===0?valid:{valid:true});
+    return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text}]},finishReason:'STOP'}]})+'\n\n');
+  });
+  await api.verifiedCompletion(env,request,policy);
+  assert.equal(keys.size,1);
+  const [key,until]=keys.entries().next().value;
+  const cold={...env,CLOUDFLARE_ACCOUNT_ID:'test-cold'};
+  keys.set(key.replace('test-retired','test-cold'),until);
+  await api.verifiedCompletion(cold,request,policy);
+  assert.equal(calls.length,5);assert.equal(calls.filter(url=>url.includes('gemini-2.5-flash:')).length,1);
+  assert.ok(calls.every(url=>url.startsWith('https://gateway.ai.cloudflare.com/')));
+});
+
+test('a gateway that rejects schema constraints can still return a fully verified lesson',async t=>{
+  const bodies=[];
+  t.mock.method(globalThis,'fetch',async(_,opts)=>{
+    const config=JSON.parse(opts.body).generationConfig;
+    bodies.push(config);
+    if(config.responseJsonSchema)return Response.json({error:{message:'schema too complex'}},{status:400});
+    const text=JSON.stringify(bodies.length===2?valid:{valid:true});
+    return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text}]},finishReason:'STOP'}]})+'\n\n');
+  });
+  const result=await api.verifiedCompletion({GEMINI_API_KEY:'test-only',GEMINI_MODEL:'primary'},request,policy);
+  assert.equal(bodies.length,3);assert.equal(JSON.parse(result.content).reply,valid.reply);
+  assert.ok(bodies[0].responseJsonSchema);assert.equal(bodies[1].responseJsonSchema,undefined);
+  assert.equal(bodies[2].responseJsonSchema,undefined);
+});
