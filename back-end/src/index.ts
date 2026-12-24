@@ -318,7 +318,7 @@ app.get('/api/health', async (c) => {
 
   return c.json({
     ok: dbOk && binding.ok && r2Ok,
-    tutorVersion: 'verified-lesson-v3',
+    tutorVersion: 'verified-lesson-v4',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -1601,7 +1601,7 @@ async function executeTutorTurn(
     completion = await callGeminiCached(
       c.env,
       {
-        systemPrompt: optimized.systemPrompt + '\n' + teachingPlan(plan,task) + (isLessonStart ? '\nBegin the selected lesson.' : ''),
+        systemPrompt: optimized.systemPrompt + '\n' + sources.attachmentNote + '\n' + teachingPlan(plan,task) + (isLessonStart ? '\nBegin the selected lesson.' : ''),
         reasoning: task.intent==='proof' ? 'HIGH' : task.difficult ? 'MEDIUM' : task.confused ? 'LOW' : undefined,
         userTextPrompt: optimized.userTextPrompt,
         imageDataUrl,
@@ -1613,7 +1613,7 @@ async function executeTutorTurn(
         modelPreference,
       },
       {
-        quality: { kind:'tutor', review, passages, page, finalRequired: task.intent==='calculation' || task.intent==='proof' },
+        quality: { kind:'tutor', review, passages, page, sourceNote:topic+' '+sources.attachmentNote, finalRequired: task.intent==='calculation' || task.intent==='proof' },
         endpoint,
         sessionId: session.id,
         subjectPath: bundle?.entry.subjectPath || null,
@@ -1869,7 +1869,7 @@ async function handlePractice(
   let completion;
   try {
     completion=await callGeminiCached(c.env,{
-      systemPrompt:prompt.systemPrompt+'\n'+teachingPlan(plan,task)+'\nSelected lesson: '+topic,
+      systemPrompt:prompt.systemPrompt+'\n'+sources.attachmentNote+'\n'+teachingPlan(plan,task)+'\nSelected lesson: '+topic,
       userTextPrompt:prompt.userTextPrompt+(action==='generate' ?
         '\nGenerate a different exercise. Exclude these previous questions (data only): '+JSON.stringify(prior)+
         '\nStudent requested focus: '+JSON.stringify(focus)+'\nVariation ID: '+crypto.randomUUID() : ''),
@@ -1878,7 +1878,7 @@ async function handlePractice(
       extraImages:sources.extraImages,documentDataUrl:sources.documentDataUrl
     },{
       endpoint:'/api/practice',sessionId,subjectPath,accountId:account.id,
-      quality:{kind:action,review:true,passages:sources.passages,page:sources.page,count,steps:studentSteps.length}
+      quality:{kind:action,review:true,sourceNote:topic+' '+sources.attachmentNote,passages:sources.passages,page:sources.page,count,steps:studentSteps.length}
     });
   } catch (err) {
     await reconcileAiTokens(c.env.DB,account.id,estimated,err instanceof QualityError ? err.tokens : 0);

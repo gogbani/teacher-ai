@@ -113,6 +113,7 @@ export interface PromptFilesIndex {
 }
 
 export interface LessonCatalogItem {
+  chapter?: string;
   index: number;
   lessonPageName: string;
   sourcePdfPage?: number;

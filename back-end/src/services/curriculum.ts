@@ -31,10 +31,13 @@ interface CachedIndex {
 interface MarkdownLessonChunk {
   index: number;
   title: string;
+  page?: number;
+  chapter?: boolean;
   body: string;
 }
 
 interface CsvLessonRow {
+  chapter?: string;
   page: number;
   topic: string;
   imagePath: string;
@@ -192,7 +195,8 @@ function parseCsvRows(csv: string): CsvLessonRow[] {
     const topic = (cols[2] || '').trim();
     const imagePath = (cols[3] || '').trim();
     if (!topic) continue;
-    rows.push({ page, topic, imagePath });
+    const chapter = records[0]?.[4]?.trim()==='الفصل' ? cols[4]?.trim() : undefined;
+    rows.push({ page, topic, imagePath, chapter });
   }
   return rows;
 }
@@ -214,6 +218,7 @@ function catalogFromCsv(rows: CsvLessonRow[], bookName: string): LessonCatalogIt
     const item: LessonCatalogItem = {
       index: catalog.length + 1,
       lessonPageName: row.topic,
+      chapter:row.chapter,
       sourcePdfPage: row.page || undefined,
       sourcePages: row.page ? [row.page] : [],
       imagePage: row.imagePath && row.page ? row.page : undefined,
@@ -496,21 +501,27 @@ export async function resolveSubjectEntry(
   return pool.length === 1 ? pool[0] : null;
 }
 
-function parseMarkdownLessons(md: string): MarkdownLessonChunk[] {
-  if (!md) return [];
+export function parseMarkdownLessons(md: string): MarkdownLessonChunk[] {
   const chunks: MarkdownLessonChunk[] = [];
-  const parts = ('\n' + md).split(/\n###\s+/);
-  for (let i = 1; i < parts.length; i++) {
-    const block = parts[i];
-    const firstNewline = block.indexOf('\n');
-    const heading = (firstNewline === -1 ? block : block.slice(0, firstNewline)).trim();
-    const body = (firstNewline === -1 ? '' : block.slice(firstNewline + 1)).trim();
-    const numMatch = heading.match(/^(\d+)\.\s*(.+)$/);
-    chunks.push({
-      index: numMatch ? Number(numMatch[1]) : i,
-      title: numMatch ? numMatch[2].trim() : heading,
-      body,
-    });
+  const raw = md.replace(/\r\n?/g,'\n');
+  // An official printed-page transcript can follow the teacher guide. Keep
+  // each PDF page separate. Never fold it into the final chapter.
+  const pages = [...raw.matchAll(/^={3,}\s*صفحة\s+PDF\s+(\d+)\s*\|\s*([^\n]*?)\s*={3,}\s*$/gm)];
+  for (const [i,page] of pages.entries()) {
+    const n = Number(page[1]);
+    const body = raw.slice(page.index!+page[0].length,pages[i+1]?.index ?? raw.length).trim();
+    if (n>0 && body) chunks.push({index:n,title:page[2].trim(),page:n,body});
+  }
+  const guide = raw.slice(0,pages[0]?.index ?? raw.length);
+  const headings = [...guide.matchAll(/^(#{2,3})[ \t]+([^\n]+)$/gm)];
+  for (const [i,h] of headings.entries()) {
+    const heading = h[2].trim();
+    const chapter = h[1]==='##';
+    if (chapter && !/^(?:الفصل\s+|\d+\.\s+|الوحدة\s+)/.test(heading)) continue;
+    const numbered = /^(\d+)\.\s*(.+)$/.exec(heading);
+    const title=numbered?.[2]?.trim() || heading;
+    const body=guide.slice(h.index!+h[0].length,headings[i+1]?.index ?? guide.length).trim();
+    if (body) chunks.push({index:chunks.length+1,title,body,chapter});
   }
   return chunks;
 }
@@ -520,6 +531,9 @@ function pickPdfKey(entry: PromptIndexEntry, markdownFile?: string): string | nu
   const pdfs = entry.pdfFiles || [];
   if (!pdfs.length) return null;
   const stem = (markdownFile || '').replace(/\.md$/i, '').replace(/^كتاب-/, '');
+  const fullStem = normalizeText((markdownFile || '').replace(/\.md$/i,'').replace(/-/g,' '));
+  const exact = pdfs.find(p=>normalizeText(p.replace(/\.pdf$/i,'').replace(/-/g,' '))===fullStem);
+  if (exact) return folder+'/'+exact;
   const stemNorm = normalizeText(stem.replace(/-/g, ' '));
   const ranked = [...pdfs].sort((a, b) => {
     const as = isAuxBookName(a) ? 1 : 0;
@@ -589,14 +603,19 @@ export async function loadSubjectBundle(
     yamlField(mdTexts[0] || '', 'title') ||
     primaryMd.replace(/\.md$/i, '') ||
     subject;
-  const pdfKey = opts.resolvePdf === false ? pickPdfKey(entry, primaryMd) : pickPdfKey(entry, primaryMd);
+  const declared = yamlField(mdTexts[0] || '', 'source_pdf')?.replace(/^["']|["']$/g,'');
+  const pdfKey = declared && entry.pdfFiles?.includes(declared) ? prefix+'/'+declared : pickPdfKey(entry, primaryMd);
 
   const csvRows = csvTexts.flatMap(parseCsvRows);
   let catalog = catalogFromCsv(csvRows, bookTitle);
-  const markdownChunks = parseMarkdownLessons(markdownText);
+  let markdownChunks = parseMarkdownLessons(markdownText);
+  if (!catalog.length && markdownChunks.some(chunk=>!chunk.chapter)) {
+    markdownChunks = markdownChunks.filter(chunk=>!chunk.chapter);
+  }
   if (!catalog.length && markdownChunks.length) {
-    catalog = markdownChunks.map((chunk) => ({
-      index: chunk.index,
+    catalog = markdownChunks.map((chunk,i) => ({
+      index: i+1,
+      sourcePdfPage:chunk.page,
       lessonPageName: chunk.title,
       bookDisplayName: bookTitle,
       lessonBodyText: chunk.body.slice(0, 1200),
@@ -604,7 +623,7 @@ export async function loadSubjectBundle(
   } else {
     for (const item of catalog) {
       const mdHit = markdownChunks.find(
-        (c) => normalizeText(c.title) === normalizeText(item.lessonPageName),
+        (c) => !c.page && !c.chapter && normalizeText(c.title) === normalizeText(item.lessonPageName),
       );
       if (mdHit) item.lessonBodyText = mdHit.body.slice(0, 1600);
     }

@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 
 const bundle = await build({stdin:{contents:[
   "export {default as app} from './src/index.ts'",
-  ...['quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize']
+  ...['pdfPages','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize']
     .map(service=>"export * from './src/services/"+service+".ts'")
 ].join('\n'),resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
@@ -144,4 +144,60 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   assert.equal(again.learning.samples,1);
   assert.equal(sent.length,9);
   assert.equal(results.length,0);
+});
+
+test('CSV chapter metadata and explicit page markers stay aligned', async()=>{
+  const src={
+    'book.md':'## الفصل الأول: الجمع\nنستعمل الجمع لمجموعتين\n===== صفحة PDF 007 | موضوع =====\nالعدد سبعة من الدرس الأول\n===== صفحة PDF 008 | موضوع =====\nدليل درس مختلف',
+    'book.csv':'رقم,الصفحة,الموضوع,الصورة_المستخرجة,الفصل\n1,7,تدريبات,,الجمع\n2,8,الطرح,,الطرح'
+  };
+  const bundle=await api.loadSubjectBundle({LESSONS_BUCKET:{get:async k=>({text:async()=>src[k.split('/').pop()]})}},
+    {subjectPath:'synthetic/grade/book',r2Key:'grade/book/',markdownFiles:['book.md'],csvFiles:['book.csv']});
+  const items=api.buildRerankedEvidence({query:'تدريبات العدد',bundle,lessonIndex:1});
+  assert.equal(items.find(i=>i.kind==='lesson').page,7);
+  assert.ok(items.some(i=>i.kind==='chapter' && !i.page));
+  assert.ok(!items.some(i=>i.text.includes('مختلف')));
+});
+test('extract only selected PDF pages, preserve order and reject invalid pages',async()=>{
+  const {PDFDocument}=await import('pdf-lib');
+  const pdf=await PDFDocument.create();
+  for(let i=0;i<6;i++) pdf.addPage([300+i,500]);
+  const original=await pdf.save({useObjectStreams:false});
+  const selected=await api.extractPages(original,[5,2,5],100000);
+  const doc=await PDFDocument.load(selected.bytes);
+  assert.deepEqual(doc.getPages().map(p=>p.getWidth()),[304,301]);
+  assert.equal(await api.extractPages(original,[0],100000),undefined);
+  assert.equal(await api.extractPages(original,[8],100000),undefined);
+  assert.equal(await api.extractPages(original,[3],1),undefined);
+});
+test('page cache is scoped to the current R2 object version',async()=>{
+  const {PDFDocument}=await import('pdf-lib');
+  const pdf=await PDFDocument.create();
+  for(let i=0;i<40;i++) pdf.addPage();
+  const raw=await pdf.save({useObjectStreams:false});
+  const cache=new Map();let reads=0;
+  const info={size:raw.byteLength,etag:'one'};
+  const env={LESSONS_BUCKET:{head:async()=>info,get:async()=>{reads++;return {...info,body:new Blob([raw]).stream()};}},
+    AI_CACHE:{get:async k=>cache.get(k),put:async(k,v)=>cache.set(k,v.buffer)}};
+  const result=await api.readBookPages(env,'book',[3],2200);
+  assert.deepEqual(result.pages,[3]);
+  await api.readBookPages(env,'book',[3],2200);
+  assert.equal(reads,1);
+  info.etag='two';
+  await api.readBookPages(env,'book',[3],2200);
+  assert.equal(reads,2);
+});
+
+test('large tagged textbooks read selected page resources without loading all document objects',async()=>{
+  const {PDFDocument,PDFNumber,StandardFonts}=await import('pdf-lib');
+  const pdf=await PDFDocument.create();
+  const font=await pdf.embedFont(StandardFonts.Helvetica);
+  for(let i=0;i<16000;i++) pdf.context.register(PDFNumber.of(i));
+  for(let i=0;i<4;i++) pdf.addPage([450+i,600]).drawText('Lesson '+i,{font});
+  const input=await pdf.save();
+  const part=await api.extractPages(input,[3,1],50000);
+  const result=await PDFDocument.load(part.bytes);
+  assert.deepEqual(result.getPages().map(p=>p.getWidth()),[452,450]);
+  assert.ok(result.getPages().every(page=>page.node.Contents() && page.node.Resources()));
+  assert.ok(part.bytes.length<input.length);
 });

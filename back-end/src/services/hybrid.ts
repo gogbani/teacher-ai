@@ -19,7 +19,7 @@ import { expandStudentQuery, normalizeText, scoreTextMatch, tokenMatches } from 
 
 export interface EvidenceItem {
   id: string;
-  kind: 'vector' | 'lesson' | 'csv';
+  kind: 'vector' | 'lesson' | 'csv' | 'chapter';
   text: string;
   source: string;
   lessonTitle: string;
@@ -139,33 +139,42 @@ export function buildRerankedEvidence(options: {
   const selected = catalog.find(l=>l.index===lessonIndex);
   if (lessonIndex && !selected) return [];
   const candidates: Candidate[] = [];
-  const lockedBodies: string[] = [];
+  const lockedBodies: {text:string,page?:number}[] = [];
   const source = bundle?.entry.r2Key || '';
   const pageOf = (item?: typeof selected) => item?.sourcePages && item.sourcePages.length>1 ? undefined : item?.sourcePdfPage;
 
+  const allowedPages = new Set(selected?.sourcePages?.length ? selected.sourcePages : selected?.sourcePdfPage?[selected.sourcePdfPage]:[]);
+  const chapterNames = new Set([
+    selected?.chapter, selected?.lessonPageName.split('|')[0].trim(), selected?.lessonPageName.split(':')[0].trim()
+  ].filter((s):s is string=>!!s).map(normalizeText));
   for (const [i,chunk] of (bundle?.markdownChunks || []).entries()) {
-    const hit=matchCatalog(bundle,chunk.title);
+    const hit = chunk.page && selected ? (allowedPages.has(chunk.page) ? selected : undefined) :
+      chunk.chapter && selected ? (chapterNames.has(normalizeText(chunk.title)) ||
+        chapterNames.has(normalizeText(chunk.title.replace(/^الفصل\s+[^:]+:\s*/,''))) ? selected : undefined) :
+      matchCatalog(bundle,chunk.title);
     if ((selected && hit !== selected) || !substantive(chunk.body)) continue;
     const section = chunk.body.split(/\n(?=##\s)/)[0];
-    lockedBodies.push(section);
+    const page = chunk.chapter ? undefined : chunk.page ?? pageOf(hit);
+    if (!chunk.chapter) lockedBodies.push({text:section.replace(/\r\n/g,'\n').normalize('NFKC'),page});
     const parts = section.match(/[\s\S]{1,1500}/g) || [];
     for (const [part,body] of parts.entries()) {
       if (!substantive(body)) continue;
-      candidates.push({id:'m:'+i+':'+part,kind:'lesson',text:body, source,
-        lessonTitle:hit?.lessonPageName || chunk.title, page:pageOf(hit),imagePath:hit?.imagePath,semantic:0,keyword:0});
+      candidates.push({id:'m:'+i+':'+part,kind:chunk.chapter?'chapter':'lesson',text:body, source,
+        lessonTitle:hit?.lessonPageName || chunk.title, page,imagePath:hit?.imagePath,semantic:0,keyword:0});
     }
   }
   if (selected && !lockedBodies.length && substantive(selected.lessonBodyText || '')) {
-    lockedBodies.push(selected.lessonBodyText!);
+    lockedBodies.push({text:selected.lessonBodyText!,page:pageOf(selected)});
     candidates.push({id:'l:'+selected.index,kind:'lesson',text:selected.lessonBodyText!,source,
       lessonTitle:selected.lessonPageName,page:pageOf(selected),imagePath:selected.imagePath,semantic:0,keyword:0});
   }
   for (const chunk of (vectorChunks || []).slice(0,20)) {
     if (!bundle || chunk.subjectPath!==bundle.entry.subjectPath || /\.csv$/i.test(chunk.filePath) ||
         !chunk.filePath.startsWith(source.replace(/\/+$/,'')+'/') || !substantive(chunk.text)) continue;
-    if (selected && !lockedBodies.some(body=>body.includes(chunk.text.trim()))) continue;
+    const body=lockedBodies.find(b=>b.text.includes(chunk.text.trim().replace(/\r\n/g,'\n').normalize('NFKC')));
+    if (selected && !body) continue;
     candidates.push({id:'v:'+chunk.id,kind:'vector',text:chunk.text,source:chunk.filePath,
-      lessonTitle:selected?.lessonPageName || chunk.subject, page:pageOf(selected),
+      lessonTitle:selected?.lessonPageName || chunk.subject, page:body?.page,
       imagePath:selected?.imagePath,semantic:Number(chunk.score)||0,keyword:0});
   }
   // Titles and image paths are locators only. They never count as prose.
@@ -212,6 +221,8 @@ export function buildRerankedEvidence(options: {
         const idx = Number(c.id.slice(2));
         if (idx === lessonIndex) boost += 0.1;
       }
+      if (selected && c.kind==='chapter') boost += .05;
+      if (selected && c.kind==='lesson' && c.page) boost += .12;
       const penalty = isOcrPlaceholderText(c.text) ? 1 : 0;
 
       const item: EvidenceItem = {
@@ -250,7 +261,7 @@ export function buildRerankedEvidence(options: {
 
 /** Confidence label for the evidence set (used by the prompt coverage rules). */
 export function evidenceConfidence(evidence: EvidenceItem[]): 'strong' | 'partial' | 'weak' {
-  evidence = evidence.filter(e => e.kind !== 'csv' && substantive(e.text));
+  evidence = evidence.filter(e => e.kind !== 'chapter' && e.kind !== 'csv' && substantive(e.text));
   if (!evidence.length) return 'weak';
   const best = evidence[0].finalScore;
   if (best >= 0.75 && evidence.length >= 2) return 'strong';

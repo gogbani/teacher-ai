@@ -545,6 +545,8 @@ export async function queryCurriculumVectors(
     options.subject || (options.subjectPath || '').split('/')[2] || '',
   );
 
+  // Multiple hits can point into one book. Load and split that object once per turn.
+  const sources = new Map<string,{body:string,pieces?:string[]}>();
   const mapped: RetrievedVectorChunk[] = [];
   for (const m of finalMatches) {
     const meta = (m.metadata || {}) as Partial<CurriculumChunkMeta>;
@@ -561,15 +563,20 @@ export async function queryCurriculumVectors(
     /* Live index stores preview + line range; rehydrate the official R2 passage. */
     if (source && env.LESSONS_BUCKET) {
       try {
-        const obj = await env.LESSONS_BUCKET.get(source);
-        if (obj) {
-          const body = await obj.text();
+        let file=sources.get(source);
+        if (!file) {
+          const obj=await env.LESSONS_BUCKET.get(source);
+          file={body:obj ? await obj.text() : ''};
+          sources.set(source,file);
+        }
+        if (file.body) {
+          const body=file.body;
           const hydrated = lines ? sliceLines(body, lines) : '';
           if (hydrated) text = hydrated;
           else {
             /* Metadata text can be stale after the R2 file changed: prefer
                the freshly read chunk from the current object. */
-            const pieces = indexedPieces(body);
+            const pieces = file.pieces ??= indexedPieces(body);
             text = (pieces[Number(meta.chunk ?? meta.chunkIndex ?? 0)] || text).slice(0, 1400);
           }
         }

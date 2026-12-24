@@ -481,6 +481,28 @@
       host.appendChild(span);
     });
   }
+  // Normalize legacy calculator notation before handing a formula to KaTeX.
+  // Parse balanced parentheses so nested roots keep their original scope.
+  function boardLatex(value, depth) {
+    var source=String(value||'');
+    if (depth>10 || source.length>4096) return source;
+    var out='';
+    for (var i=0;i<source.length;) {
+      var m = /^(?:\\?(?:sqrt|cbrt)|√|∛)\s*(?=\()/i.exec(source.slice(i));
+      if (m && (!i || !/[a-zA-Z\\]/.test(source[i-1]))) {
+        var group=readMathGroup(source,i+m[0].length);
+        if (group) {
+          out+=(/cbrt|∛/i.test(m[0])?'\\sqrt[3]{':'\\sqrt{')+boardLatex(group.text,depth+1)+'}';
+          i=group.next;
+          continue;
+        }
+      }
+      out+=source[i++];
+    }
+    return out.replace(/[٠-٩۰-۹]/g,function(c){return String(c.charCodeAt(0)&15);})
+      .replace(/٫/g,'.').replace(/−/g,'-')
+      .replace(/(^|[=+\- (])(\d+)\s*\/\s*(\d+)(?=$|[=+\- )])/g,'$1\\frac{$2}{$3}');
+  }
   function appendMath(host, text) {
     var source = String(text || '');
     var parts = source.split(/(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$)/g);
@@ -488,7 +510,7 @@
       parts.forEach(function (part, index) {
         if (!part) return;
         if (index % 2 === 0) {
-          if (/[\\^_√]/.test(part)) appendMath(host, part);
+          if (/[\\^_√∛]|\b(?:sqrt|cbrt)\s*\(/i.test(part)) appendMath(host, part);
           else host.appendChild(document.createTextNode(part));
           return;
         }
@@ -498,7 +520,7 @@
         host.appendChild(math);
         if (window.katex && typeof window.katex.render === 'function') {
           try {
-            window.katex.render(expression, math, {throwOnError:true, trust:false, maxExpand:100, maxSize:10});
+            window.katex.render(boardLatex(expression,0), math, {throwOnError:true, trust:false, maxExpand:100, maxSize:10});
             return;
           } catch (_) { math.replaceChildren(); }
         }
@@ -509,6 +531,7 @@
     var lines = source.split(/\n+/);
     lines.forEach(function (line, li) {
       line = line.replace(/^\s*\\\(([\s\S]*)\\\)\s*$/, '$1').replace(/^\s*\\\[([\s\S]*)\\\]\s*$/, '$1');
+      if (!/[\u0620-\u064A]/.test(line)) line=boardLatex(line,0);
       var target = html('span', 'ink-math-line');
       target.dir = /[\u0620-\u064A]/.test(line) && !/[A-Za-z]/.test(line.replace(/\\[A-Za-z]+/g, '')) ? 'rtl' : 'ltr';
       host.appendChild(target);

@@ -294,7 +294,7 @@ export function buildOptimizedTutorPrompt(options: {
       systemParts.push(
         [
           '## Official PDF attached to this request',
-          '- The complete official textbook PDF for this subject is attached as a document.',
+          '- The official textbook or selected original pages are attached as a PDF document. Use the supplied original page mapping.',
           '- Read the exact lesson pages from the PDF before answering; the markdown/TXT extracts are secondary and may contain OCR gaps.',
           '- If the PDF and the extracted text disagree, follow the PDF.',
           '- Quote the book numbers, formulas and page wording exactly as printed in the PDF.',
@@ -378,7 +378,7 @@ export function buildOptimizedTutorPrompt(options: {
           .slice(0, 1100)}`;
       });
       systemParts.push(
-        `\n## Retrieved Official Textbook Evidence (hybrid search + rerank)\nOnly lesson and vector passages may support sourceQuote. CSV rows are locators only. Use the attached official PDF or page image when available. Include the lesson title, never guess a page.\n\n${excerpts.join('\n\n')}`,
+        `\n## Retrieved Official Textbook Evidence (hybrid search + rerank)\nOnly lesson and vector passages may support sourceQuote. CSV rows are locators only. Chapter cards provide context, never proof of a fact on a specific page. Use the attached official PDF or page image when available. Include the lesson title, never guess a page.\n\n${excerpts.join('\n\n')}`,
       );
     }
 

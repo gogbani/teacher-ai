@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import katex from 'katex';
 import { readFileSync } from 'node:fs';
 
 const js = file => readFileSync('site/js/'+file+'.js','utf8');
@@ -15,7 +16,7 @@ class Element {
 }
 const document={documentElement:{dir:'rtl'},createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)};
 const ink={window:{},document};
-vm.runInNewContext(js('whiteboard-ink-v1').replace('window.LysnaInk = {','window.LysnaInk = { renderDiagram,'),ink);
+vm.runInNewContext(js('whiteboard-ink-v1').replace('window.LysnaInk = {','window.LysnaInk = { renderDiagram, appendMath,'),ink);
 const draw = d=>ink.window.LysnaInk.renderDiagram(d,v=>String(v??''),true,{}).all();
 const labels = nodes=>nodes.filter(n=>n.tag==='text').map(n=>n.textContent);
 test('negative x samples on Cartesian axes are distinct from complex numbers',()=>{
@@ -81,4 +82,19 @@ test('practice gives two hints locally, then grades each submitted line',async()
   await send('مراجعة تراكمية');assert.equal(calls[2].cumulative,true);
   await send('التالي');assert.equal(calls[3].lessonIndex,3);
   await send('التالي');assert.equal(calls[4].lessonIndex,2);
+});
+
+test('the board passes nested roots, Arabic digits and fractions to the actual KaTeX parser',()=>{
+  const results=[];
+  ink.window.katex={render(tex,_el,opts){results.push(katex.renderToString(tex,opts));}};
+  for (const formula of ['SQRT(١٦)','\\frac{1}{\\sqrt{x^2+1}}','$cbrt(8)+sqrt(4)$','1/2','√(sqrt(16))']) {
+    ink.window.LysnaInk.appendMath(new Element('p'),formula);
+  }
+  assert.equal(results.length,5);
+  for (const i of [0,1,2,4]) assert.match(results[i],/<msqrt>/);
+  for (const i of [1,3]) assert.match(results[i],/<mfrac>/);
+  assert.match(results[4],/\\sqrt\{\\sqrt\{16\}\}/);
+  const html=readFileSync('site/chat.html','utf8');
+  assert.ok(html.includes('vendor/katex/katex.min.css'));
+  assert.ok(html.indexOf('vendor/katex/katex.min.js')>=0 && html.indexOf('vendor/katex/katex.min.js')<html.indexOf('js/whiteboard-ink-v1.js'));
 });
