@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 
 const bundle = await build({stdin:{contents:[
   "export {default as app} from './src/index.ts'",
-  ...['pdfPages','editions','promptOptimizer','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize','rateLimit']
+  ...['teacherGuide','pdfPages','editions','promptOptimizer','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize','rateLimit']
     .map(service=>"export * from './src/services/"+service+".ts'")
 ].join('\n'),resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
@@ -101,6 +101,7 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   }};
   const {readFileSync}=await import('node:fs');
   db.exec(readFileSync('migrations/0010_school_catalog.sql','utf8'));
+  db.exec(readFileSync('migrations/0011_teacher_guides.sql','utf8'));
   db.exec(`
     INSERT INTO school_classes VALUES ('primary-1','primary','الابتدائية','الصف الأول','الأول الابتدائي','Primary 1','Grundschule 1',1),
       ('high-6-sci','high','الإعدادية','السادس علمي','السادس العلمي','Scientific','Naturwissenschaften',2),
@@ -108,6 +109,8 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
     INSERT INTO school_subjects VALUES (1,'primary-1','رياضيات'),(2,'high-6-sci','الفيزياء'),(3,'high-6-lit','الأدب');
     INSERT INTO school_books VALUES (1,1,'رياضيات','private/book.pdf','v1',10,1),
       (2,2,'الفيزياء','private/physics.pdf','v1',10,1),(3,3,'الأدب','private/arts.pdf','v1',10,1);
+    INSERT INTO school_class_guides VALUES ('primary-1','{"style":"PRIMARY_STYLE","check":"CHECK_FIRST"}');
+    INSERT INTO school_book_guides VALUES (1,'v1','{"locate":"BOOK_RULE","explain":"EXPLAIN","verify":"VERIFY","exercise":"ASK"}');
     INSERT INTO school_lessons VALUES (1,8,9,'الدرس الأول','index'),(1,10,10,'الدرس الثاني','manual'),
       (2,9,9,'صفحة 9','page'),(3,7,7,'النثر','printed');
   `);
@@ -150,7 +153,7 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   }
   const detail=await (await get('curriculum/subject?path='+encodeURIComponent(subjectPath))).json();
   assert.equal(detail.lessons[0].pdfUrl,'/api/books/1/pdf');
-  assert.doesNotMatch(JSON.stringify(detail),/private|pdfKey|storage_key|etag|r2Key/);
+  assert.doesNotMatch(JSON.stringify(detail),/PRIMARY_STYLE|BOOK_RULE|private|pdfKey|storage_key|etag|r2Key/);
   assert.equal((await get('books/2/pdf')).status,404);
   assert.equal((await get('r2/pdf?key=ignored')).status,404);
   assert.equal(reads,0);
@@ -185,6 +188,8 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   assert.ok([...kv.values()].every(v=>!String(v).includes('BAD DRAFT')));
   assert.doesNotMatch(stream,/private\/|pdfKey|storage_key/);
   assert.ok(sent[0].includes('application/pdf'));
+  assert.match(sent[0],/PRIMARY_STYLE/);
+  assert.match(sent[0],/BOOK_RULE/);
   const done=JSON.parse(stream.split('event: done\ndata: ')[1].split('\n')[0]);
   assert.deepEqual(done.source.matchedLessons[0].sourcePages,[8,9]);
   assert.equal(done.source.matchedLessons[0].sourcePdfPage,undefined);
@@ -197,6 +202,7 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   const generation={sourceQuote:quote,problems:[{problem:'2+2',hint:'ضم المجموعتين',secondHint:'استخدم أصابعك',answer:'4'}]};
   results.push(answer(generation),answer({valid:true}));
   const generated=await (await post('practice',{action:'generate',count:1})).json();
+  assert.match(sent[3],/BOOK_RULE/);
   assert.equal(generated.ok,true);assert.equal(generated.problems[0].answer,undefined);
   const check={action:'check',exerciseId:generated.problems[0].exerciseId,question:'2+2',studentAnswer:'5',expectedAnswer:'CLIENT_KEY'};
   assert.ok(check.exerciseId);
@@ -543,4 +549,19 @@ test('a gateway that rejects schema constraints can still return a fully verifie
   assert.equal(bodies.length,3);assert.equal(JSON.parse(result.content).reply,valid.reply);
   assert.ok(bodies[0].responseJsonSchema);assert.equal(bodies[1].responseJsonSchema,undefined);
   assert.equal(bodies[2].responseJsonSchema,undefined);
+});
+
+test('book guidance distinguishes exercise numbers from pages and never crosses volumes',()=>{
+  const plan={locate:'source',explain:'explain',verify:'check',exercise:'match Q'};
+  const g=api.decodeGuide('{"style":"simple","check":"one step"}',JSON.stringify(plan));
+  assert.equal(api.decodeGuide('{}','{"disabled":true}'),undefined);
+  const l={bookId:1,index:10003,guide:g,lessonPageName:'مقدمة',sourcePdfPage:3};
+  assert.match(api.teachingFromGuide(l,'حل السؤال ٧ من صفحة ٣','calculation'),/exercise 7 /);
+  assert.doesNotMatch(api.teachingFromGuide(l,'اشرح الصفحة ٣','explanation'),/exercise 3 /);
+  assert.match(api.teachingFromGuide(l,'تمرين ۲','hint'),/clue only/);
+  const topic={...l,index:10009,lessonPageName:'الأعداد المركبة',sourcePdfPage:9};
+  const query='اشرح الأعداد المركبة';
+  assert.equal(api.suggestedPage(l,[l,topic],query),9);
+  assert.equal(api.suggestedPage(l,[l,{...topic,bookId:2}],query),undefined);
+  assert.equal(api.suggestedPage(l,[l,topic,{...topic,sourcePdfPage:19}],query),undefined);
 });

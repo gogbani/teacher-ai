@@ -121,6 +121,7 @@ export interface PromptFilesIndex {
 export interface LessonCatalogItem {
   bookId?:number;
   bookEtag?:string;
+  guide?:import('./services/teacherGuide').TeacherGuide;
   pageOnly?:boolean;
   pdfKey?: string;
   sourceMarkdown?: string;

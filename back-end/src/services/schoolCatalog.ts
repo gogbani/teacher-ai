@@ -1,10 +1,11 @@
-import type { Env, LessonCatalogItem, PromptFilesIndex, PromptIndexEntry } from '../types';
+import {decodeGuide} from './teacherGuide';
+import type { LessonCatalogItem, PromptFilesIndex, PromptIndexEntry } from '../types';
 import type { LoadedSubjectBundle } from './curriculum';
 
 type Grade = { id:string; level:string; stage:string; class_name:string; label_ar:string; label_en:string; label_de:string };
 type SubjectRow = Grade & { subject_id:number; subject_name:string; lesson_count:number; book_count:number };
 type Row = { book_id:number; title:string; storage_key:string; etag:string; page_count:number;
-  start_page:number; end_page:number; lesson_title:string; source:string };
+  class_guide:string|null; book_guide:string|null; entries:string };
 
 export const bookUrl=(id:number)=>'/api/books/'+id+'/pdf';
 export function gradeLabels(g:Grade){
@@ -38,21 +39,28 @@ export async function catalogIndex(db:D1Database):Promise<PromptFilesIndex>{
 
 export async function schoolBundle(db:D1Database,entry:PromptIndexEntry):Promise<LoadedSubjectBundle>{
   const rows=await db.prepare(`SELECT b.id book_id,b.title,b.storage_key,b.etag,b.page_count,
-    l.start_page,l.end_page,l.title lesson_title,l.source
-    FROM school_books b JOIN school_lessons l ON b.id=l.book_id
-    WHERE b.subject_id=? AND b.enabled=1 AND l.end_page<=b.page_count
-    ORDER BY b.id,l.start_page`).bind(entry.subjectId).all<Row>();
-  if(!rows.results.length)throw Error('No active D1 lessons for this subject');
+    cg.guide_json AS class_guide,bg.guide_json AS book_guide,
+    (SELECT json_group_array(json_array(start_page,end_page,title,source))
+       FROM (SELECT l.start_page,l.end_page,l.title,l.source FROM school_lessons l
+          WHERE l.book_id=b.id AND l.end_page<=b.page_count ORDER BY l.start_page)) AS entries
+    FROM school_books b JOIN school_subjects s ON b.subject_id=s.id
+    LEFT JOIN school_class_guides cg ON cg.class_id=s.class_id
+    LEFT JOIN school_book_guides bg ON bg.book_id=b.id AND bg.edition_etag=b.etag
+    WHERE b.subject_id=? AND b.enabled=1 ORDER BY b.id`).bind(entry.subjectId).all<Row>();
   const books=new Map<number,Row>();
-  const lessons:LessonCatalogItem[]=rows.results.map(r=>{
+  const lessons:LessonCatalogItem[]=rows.results.flatMap(r=>{
+    const entries:[number,number,string,string][]=JSON.parse(r.entries);
+    if(!entries.length)return [];
     books.set(r.book_id,r);
-    return {
-      index:r.book_id*10000+r.start_page,bookId:r.book_id,bookDisplayName:r.title,
-      part:r.title,lessonPageName:r.lesson_title,sourcePdfPage:r.start_page,
-      sourcePages:Array.from({length:r.end_page-r.start_page+1},(_,i)=>r.start_page+i),
-      pageOnly:r.source==='page',pdfKey:r.storage_key,bookEtag:r.etag
-    };
+    const guide=decodeGuide(r.class_guide,r.book_guide);
+    return entries.map(([start,end,title,source])=>({
+      index:r.book_id*10000+start,bookId:r.book_id,bookDisplayName:r.title,
+      part:r.title,lessonPageName:title,sourcePdfPage:start,
+      sourcePages:Array.from({length:end-start+1},(_,i)=>start+i),
+      pageOnly:source==='page',pdfKey:r.storage_key,bookEtag:r.etag,guide
+    }));
   });
+  if(!lessons.length)throw Error('No active D1 lessons for this subject');
   const [stage,className,subject]=entry.subjectPath.split('/');
   return {entry,pack:{label:{stage,className,subject},lessonCatalog:lessons,
     sourceDependencies:{books:[...books.values()].map(r=>({bookId:r.book_id,pdfPageCount:r.page_count,authority:'وزارة التربية العراقية'}))}},

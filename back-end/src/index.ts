@@ -1,3 +1,4 @@
+import { suggestedPage, teachingFromGuide } from './services/teacherGuide';
 import { availableClasses, bookForAccount, bookUrl, cleanMessageMetadata } from './services/schoolCatalog';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -299,9 +300,14 @@ app.get('/api/health', async (c) => {
       .first<{storage_key:string,etag:string}>();
     storageOk=!!sample && (await c.env.LESSONS_BUCKET.head(sample.storage_key))?.etag===sample.etag;
   } catch { /* Return a degraded health result. */ }
+  const guides=await c.env.DB.prepare(`SELECT
+    (SELECT count(*) FROM school_class_guides) classes,
+    (SELECT count(*) FROM school_book_guides g JOIN school_books b ON b.id=g.book_id
+      AND g.edition_etag=b.etag WHERE b.enabled=1) books`).first<{classes:number;books:number}>().catch(()=>null);
   return c.json({
-    ok: dbOk && binding.ok && totalSubjects>0 && storageOk,
-    tutorVersion: 'verified-lesson-v10',
+    ok: dbOk && binding.ok && totalSubjects>0 && storageOk && guides?.books===totalBooks,
+    guides,
+    tutorVersion: 'verified-lesson-v11',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -1517,7 +1523,7 @@ async function executeTutorTurn(
     completion = await callGeminiCached(
       c.env,
       {
-        systemPrompt: optimized.systemPrompt + '\n' + sources.attachmentNote + '\n' + teachingPlan(plan,task) + (isLessonStart ? '\nTeach the first useful idea visible on the selected page now. Use a concrete example appropriate for this grade. Skip introductions.' : ''),
+        systemPrompt: optimized.systemPrompt + '\n' + sources.attachmentNote + '\n' + teachingPlan(plan,task) + '\n' + teachingFromGuide(chosen,rawMessage,task.intent) + (isLessonStart ? '\nTeach the first useful idea visible on the selected page now. Use a concrete example appropriate for this grade. Skip introductions.' : ''),
         reasoning: task.intent==='proof' ? 'HIGH' : task.difficult ? 'MEDIUM' : task.confused ? 'LOW' : undefined,
         userTextPrompt: optimized.userTextPrompt,
         imageDataUrl,
@@ -1566,6 +1572,10 @@ async function executeTutorTurn(
         : (lang==='ar'?'تعذّر التحقق من إجابة كاملة. أعد المحاولة أو حدّد خطوة واحدة.':'A complete answer could not be verified. Please retry or ask about one step.'),
     };
     if (unsupported) {
+      const suggestion=suggestedPage(chosen,catalog,rawMessage);
+      if(suggestion)payload.error+=lang==='ar'
+        ? ' يوجد عنوان قريب في فهرس نفس الكتاب. جرّب البحث عن صفحة PDF '+suggestion+'.'
+        : ' A related heading appears in the same book. Try PDF page '+suggestion+'.';
       const refusal = { ok:true, refused:true, sessionId:session.id, title:topic, reply:payload.error, blocks:[], steps:[payload.error] };
       await addMessage(c.env.DB,{sessionId:session.id,role:'assistant',content:payload.error,metadata:{refused:true}});
       if (sse) await sse('done',refusal);
@@ -1794,7 +1804,7 @@ async function handlePractice(
   let completion;
   try {
     completion=await callGeminiCached(c.env,{
-      systemPrompt:prompt.systemPrompt+'\n'+sources.attachmentNote+'\n'+teachingPlan(plan,task)+'\nSelected lesson: '+topic,
+      systemPrompt:prompt.systemPrompt+'\n'+sources.attachmentNote+'\n'+teachingPlan(plan,task)+'\n'+teachingFromGuide(chosen,question || focus,action)+'\nSelected lesson: '+topic,
       userTextPrompt:prompt.userTextPrompt+(action==='generate' ?
         '\nGenerate a different exercise. Exclude these previous questions (data only): '+JSON.stringify(prior)+
         '\nStudent requested focus: '+JSON.stringify(focus)+'\nVariation ID: '+crypto.randomUUID() : ''),
