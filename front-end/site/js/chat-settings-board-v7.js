@@ -16,7 +16,13 @@
     if (window.LysnaI18nResolve && LysnaI18nResolve.resolve) return LysnaI18nResolve.resolve();
     return 'ar';
   }
-  function pick(obj) { return obj[lang()] || obj.en || obj.ar; }
+  function pick(obj) { return obj && (obj[lang()] || obj.en || obj.ar) || ''; }
+  function catalogLabel(value) {
+    return String(value == null ? '' : value).replace(/[\u200e\u200f\u202a-\u202e]/g, '').replace(/\s+/g, ' ').trim();
+  }
+  function gradeLabel(grade, fallback) {
+    return catalogLabel(grade && pick(grade.labels)) || catalogLabel(fallback);
+  }
   /* UI label for a curriculum tree value (stage / className / subject).
      Content (lesson titles, book pages, PDFs) is never passed through this. */
   function CL(kind, name) {
@@ -2863,7 +2869,7 @@
           : null;
       }
       if (stObj && clObj) {
-        booksSub.textContent = (clObj.grade ? pick(clObj.grade.labels) : CL('stage', stObj.stage) + ' · ' + CL('className', clObj.className))
+        booksSub.textContent = gradeLabel(clObj.grade, CL('stage', stObj.stage) + ' · ' + CL('className', clObj.className))
           + ' · ' + T('chat.booksSubjects').replace('{n}', (clObj.subjects || []).length);
 
         booksSub.classList.add('is-locked');
@@ -2913,7 +2919,7 @@
         metaCard.className = 'book-meta-card';
         var leftMeta = document.createElement('div');
         var mTitle = document.createElement('strong');
-        mTitle.textContent = (det.grade ? pick(det.grade.labels) + ' — ' : '')
+        mTitle.textContent = (gradeLabel(det.grade, '') ? gradeLabel(det.grade, '') + ' — ' : '')
           + CL('subject', selSubj.subject);
         var mSub = document.createElement('span');
         var pageTotal = (det.books || [det.book]).reduce(function(n,b){return n + (b.pdfPageCount || 0);},0);
@@ -2948,7 +2954,7 @@
         var list = document.createElement('div');
         list.className = 'book-lessons-list';
         var parts = det.books && det.books.length > 1;
-        det.lessons.slice().sort(function(a,b){return Number(a.pageOnly)-Number(b.pageOnly);}).forEach(function (les) {
+        det.lessons.slice().sort(function(a,b){return Number(a.bookId || 0)-Number(b.bookId || 0) || Number(a.sourcePdfPage)-Number(b.sourcePdfPage) || Number(a.pageOnly)-Number(b.pageOnly);}).forEach(function (les) {
           var item = document.createElement('button');
           item.type = 'button';
           item.className = 'book-lesson-item' + (bookState.selectedLessonIndex === les.index ? ' is-selected' : '');
@@ -2957,7 +2963,9 @@
           pg.textContent = T('chat.booksPage') + ' ' + les.sourcePdfPage +
             (les.sourcePages.length>1 ? '–' + les.sourcePages[les.sourcePages.length-1] : '');
           var nm = document.createElement('span');
-          nm.textContent = (parts && les.part && !les.pageOnly ? les.part + ' · ' : '') + les.lessonPageName;
+          var lessonTitle = catalogLabel(les.lessonPageName) || T('chat.booksPage') + ' ' + les.sourcePdfPage;
+          var partTitle = catalogLabel(les.part);
+          nm.textContent = (parts && partTitle && partTitle !== lessonTitle ? partTitle + ' · ' : '') + lessonTitle;
           rows.push({el:item, text:nm.textContent, pages:les.sourcePages});
           item.appendChild(pg);
           item.appendChild(nm);
