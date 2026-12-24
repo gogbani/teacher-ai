@@ -245,6 +245,8 @@
   var sessionLoadRequest = 0, conversationGeneration=0, lessonController=null;
   var pendingChats=new Set();
   function invalidateTurn(){
+    endDictation(true);
+    if(window.LysnaGeminiTts && window.LysnaGeminiTts.clear)window.LysnaGeminiTts.clear();
     conversationGeneration++;
     if(lessonController)lessonController.abort();
     lessonController=null;
@@ -544,7 +546,7 @@
   }
 
   // One active problem per lesson. The server chooses the source and grades
-  // independently. The board's existing queue calls us only after narration.
+  // independently. Board questions run in submission order.
   var drill = null, drillRequest = null, reviewQueue = [], reviewZone = '';
   function drillKey() {
     return typeof accountState!=='undefined' && accountState && accountState.id ? 'lysna:drill:v5:'+accountState.id : '';
@@ -885,6 +887,7 @@
   /* The home dock has two surfaces: Chat and Whiteboard. */
   function isBoardSurface() { return app.getAttribute('data-mode') === 'board'; }
   function sendNow() {
+    endDictation(true);
     var text = input.value.trim();
     var imgData = sessionState.pendingImageDataUrl;
     var imgName = sessionState.pendingImageName;
@@ -910,7 +913,7 @@
       boardStartWait = setTimeout(function () {
         resetBoardStartRequest();
         showBoardStartStatus('timeout');
-      }, 150000);
+      }, 85000);
       dispatchAiChat(promptLabel, {
         onBoard: true,
         imageDataUrl: imgData,
@@ -1054,52 +1057,72 @@
     }
   });
 
-  /* mic: Web Speech API voice recognition when supported, graceful fallback */
-  var recording = false;
-  var savedPlaceholder = '';
-  var speechRec = null;
-  micBtn.addEventListener('click', function () {
-    var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!recording) {
-      recording = true;
-      promptBox.classList.add('recording');
-      savedPlaceholder = input.placeholder;
-      input.placeholder = T('chat.recording');
-      if (SpeechRec) {
-        speechRec = new SpeechRec();
-        speechRec.lang = lang() === 'ar' ? 'ar-IQ' : lang() === 'de' ? 'de-DE' : 'en-US';
-        speechRec.interimResults = true;
-        speechRec.onresult = function (ev) {
-          var transcript = Array.prototype.map.call(ev.results, function (r) { return r[0].transcript; }).join(' ');
-          input.value = transcript;
-          autoGrowPrompt();
-          refreshSend();
-        };
-        speechRec.onend = function () {
-          if (recording) {
-            recording = false;
-            promptBox.classList.remove('recording');
-            input.placeholder = savedPlaceholder;
-            if (input.value.trim()) { sendNow(); }
-          }
-        };
-        try { speechRec.start(); } catch (e) {}
-      } else {
-        input.disabled = true;
-      }
-    } else {
-      recording = false;
-      promptBox.classList.remove('recording');
-      input.placeholder = savedPlaceholder;
-      input.disabled = false;
-      if (speechRec) {
-        try { speechRec.stop(); } catch (e) {}
-        speechRec = null;
-      } else if (input.value.trim()) {
-        sendNow();
-      }
+  // Both composers use one recognition session. Finalize just once, even
+  // when the user presses Stop and the browser also dispatches onend.
+  var dictation=null;
+  function endDictation(discard) {
+    var d=dictation;
+    if(!d)return;
+    dictation=null;
+    clearTimeout(d.timer);
+    d.control.classList.remove(d.board?'is-on':'recording');
+    d.field.placeholder=d.placeholder;
+    if(discard){try{d.rec.abort();}catch(e){}}
+  }
+  function toggleDictation(board) {
+    if(dictation){
+      var active=dictation;
+      if(active.stopping)return;
+      active.stopping=true;
+      clearTimeout(active.timer);
+      active.timer=setTimeout(active.finish,1600);
+      try{active.rec.stop();}catch(e){active.finish();}
+      return;
     }
-  });
+    var Recognition=window.SpeechRecognition || window.webkitSpeechRecognition;
+    function micError(){
+      showToast(narrationCopy('تعذّر استخدام المايك. تأكد من إذن المتصفح أو اكتب سؤالك.','Check microphone access or type your question.','Prüfe die Mikrofonfreigabe oder tippe deine Frage ein.'));
+    }
+    if(!Recognition){micError();return;}
+    var rec;
+    try{rec=new Recognition();}catch(e){micError();return;}
+    var field=board?wbChatInput:input;
+    var d=dictation={rec:rec,board:board,field:field,control:board?wbMicBtn:promptBox,
+      placeholder:field.placeholder,before:field.value,generation:conversationGeneration,token:boardSessionToken,spoken:''};
+    d.resume=board && boardIsWriting() && !wbPaused;
+    if(d.resume)setBoardPaused(true);
+    d.control.classList.add(board?'is-on':'recording');
+    field.placeholder=T('chat.recording');
+    rec.lang=lang()==='ar'?'ar-IQ':lang()==='de'?'de-DE':'en-US';
+    rec.interimResults=true;
+    rec.onresult=function(ev){
+      if(dictation!==d)return;
+      d.spoken=Array.prototype.map.call(ev.results,function(r){return r[0].transcript;}).join(' ').trim();
+      field.value=[d.before.trim(),d.spoken].filter(Boolean).join(' ');
+      if(!board){autoGrowPrompt();refreshSend();}
+    };
+    d.finish=function(){
+      if(dictation!==d)return;
+      endDictation(false);
+      if(d.generation!==conversationGeneration || d.token!==boardSessionToken || (board && sheet.hidden))return;
+      if(d.spoken && field.value.trim() && !d.failed){
+        if(board)wbChatSendNow();else sendNow();
+      } else if(d.resume && wbPaused){resumeBoard();}
+      if(board)scheduleBoardDrain();
+    };
+    rec.onend=d.finish;
+    rec.onerror=function(){
+      if(dictation!==d)return;
+      d.failed=true;d.finish();micError();
+    };
+    d.timer=setTimeout(function(){
+      if(dictation!==d)return;
+      rec.onerror();
+      try{rec.abort();}catch(e){}
+    },60000);
+    try{rec.start();}catch(e){rec.onerror();}
+  }
+  micBtn.addEventListener('click',function(){toggleDictation(false);});
 
   /* new chat: clear conversation, start fresh D1 session */
   var newChat = document.querySelector('.new-chat');
@@ -1196,9 +1219,19 @@
   var voiceValue = document.getElementById('voiceValue');
   var voices = ['chat.voiceDefault', 'chat.voiceFriendly', 'chat.voiceCalm'];
   var voiceIdx = 0;
+  try {voiceIdx=[0,1,2][Number(localStorage.getItem('lysna-voice-style'))] || 0;}catch(e){}
+  function voiceRate(){return [1,1.06,.91][voiceIdx];}
+  function syncVoice(){
+    voiceValue.setAttribute('data-i18n',voices[voiceIdx]);
+    voiceValue.textContent=T(voices[voiceIdx]);
+    if(wbVolRange && window.LysnaGeminiTts)window.LysnaGeminiTts.adjust(Number(wbVolRange.value)/100,voiceRate());
+  }
+  syncVoice();
+  window.addEventListener('lysna:lang',syncVoice);
   document.getElementById('voiceRow').addEventListener('click', function () {
     voiceIdx = (voiceIdx + 1) % voices.length;
-    voiceValue.textContent = T(voices[voiceIdx]);
+    try{localStorage.setItem('lysna-voice-style',String(voiceIdx));}catch(e){}
+    syncVoice();
   });
 
   /* account: go to sign-in (the row is a div with role="button",
@@ -1613,6 +1646,7 @@
   }
   function stopNarration() {
     cancelNarrationUtterance();
+    if(window.LysnaGeminiTts)window.LysnaGeminiTts.stop();
     cueClock = null;
     narrationCues = [];
     narrationIndex = cueOffset = 0;
@@ -1651,6 +1685,7 @@
     cueReveal(1);
     cueOffset = 0;
     narrationIndex++;
+    if(fallbackReason==='error' && narrationIndex<narrationCues.length)fallbackReason='';
     advanceNarration();
   }
   function fallbackNarration(reason) {
@@ -1681,15 +1716,25 @@
       startWritingFollowLoop();
       return;
     }
+    if(entry && !cue.progress)cueReveal(.15);
     var start = cueOffset;
     while (/\s/.test(cue.text.charAt(start))) start++;
     var remaining = cue.text.slice(start);
     if (!remaining) { finishCue(); return; }
-    var split = remaining.match(/^.{24,100}?[.!?؟؛،,:](?:\s+|$)/u) || remaining.match(/^.{1,100}\s+/u);
-    var segment = remaining.length > 100 ? (split ? split[0] : Array.from(remaining).slice(0,100).join('')) : remaining;
-    var nextText = remaining.slice(segment.length).trimStart();
-    var nextSplit = nextText.match(/^.{24,100}?[.!?؟؛،,:](?:\s+|$)/u) || nextText.match(/^.{1,100}\s+/u);
-    var preload = nextText.length>100 ? (nextSplit ? nextSplit[0] : Array.from(nextText).slice(0,100).join('')) : nextText;
+    function nextSegment(text){
+      if(text.length<=180)return text;
+      var split=text.match(/^.{60,180}?[.!?؟؛،,:](?:\s+|$)/u) || text.match(/^.{1,180}\s+/u);
+      return split ? split[0] : Array.from(text).slice(0,180).join('');
+    }
+    var segment=nextSegment(remaining);
+    var nextText=remaining.slice(segment.length).trimStart();
+    // Preload exactly one upcoming segment even across whiteboard blocks.
+    if(!nextText){
+      for(var i=narrationIndex+1;i<narrationCues.length;i++){
+        if(narrationCues[i].text){nextText=narrationCues[i].text;break;}
+      }
+    }
+    var preload=nextSegment(nextText);
     var baseTo = (start + segment.length) / cue.text.length;
     var target = Math.min(0.98, baseTo - 0.02);
     var duration = cueDuration(segment, null);
@@ -1722,6 +1767,7 @@
           voices.find(function(v) { return v.lang.toLowerCase().split(/[-_]/)[0] === speechLang; });
         if (voice) utter.voice = voice;
         utter.lang = voice ? voice.lang : preferred;
+        utter.rate=voiceRate();
         utter.volume = Math.max(0,Math.min(1,volume));
         utter.onstart = function() {
           if (narrationUtterance !== utter) return;
@@ -1760,11 +1806,22 @@
       var ttsToken = {};
       narrationAudioToken = ttsToken;
       window.LysnaGeminiTts.speak(segment.trim(), {
-        preload:preload,
+        preload:preload,rate:voiceRate(),gender:tutorGet()==='girl'?'female':'male',
+        onblocked:function(){
+          if(narrationAudioToken!==ttsToken)return;
+          clearTimeout(narrationStartWatch);
+          // The answer must remain readable even when autoplay is blocked.
+          narrationCues.forEach(function(c){
+            if(c.entry>=0 && writing[c.entry]){
+              c.progress=1;window.LysnaInk.paint(writing[c.entry],1);
+            }
+          });
+          wbPaused=true;cueClock=null;setNarrationState('ready');
+        },
         volume: volume,
         lang: lang(),
         onstart: function() {
-          if (narrationAudioToken !== ttsToken) return;
+          if (narrationAudioToken !== ttsToken || wbPaused) return;
           clearTimeout(narrationStartWatch);
           setNarrationState('playing');
           makeAudioClock(cue.progress, duration * .95);
@@ -1774,7 +1831,7 @@
           startWritingFollowLoop();
         },
         onprogress: function(fraction) {
-          if (narrationAudioToken !== ttsToken) return;
+          if (narrationAudioToken !== ttsToken || wbPaused) return;
           cueOffset = Math.max(cueOffset, start + segment.length * fraction);
           cueReveal(Math.min(.98, cueOffset / cue.text.length));
           makeAudioClock(cue.progress, Math.max(180, duration * (1 - fraction)));
@@ -1800,7 +1857,7 @@
           if (window.LysnaGeminiTts) window.LysnaGeminiTts.stop();
           speakWithBrowser();
         }
-      }, 12000);
+      }, 12500);
       startWritingFollowLoop();
     } else {
       speakWithBrowser();
@@ -1809,10 +1866,15 @@
   function speakSheetIntro(data) {
     stopNarration();
     var first = sanitizeTutorText(data.introSpeech || (!writing.length && data.replySpeech) || '').trim();
-    if (first) narrationCues.push({ text:first, entry:-1, progress:0 });
-    writing.forEach(function(entry, i) {
-      var text = entry.speech.trim().replace(/\s+/g,' ');
-      narrationCues.push({ text:(i===0 && text===first) ? '' : text, entry:i, progress:0 });
+    var index=writing.findIndex(function(entry){return entry.type!=='question';});
+    var leading=index<0?'':writing[index].speech.trim().replace(/\s+/g,' ');
+    var joinIntro=first && index>=0 && (first===leading || first.length+leading.length+1<=180);
+    if(first && !joinIntro)narrationCues.push({text:first,entry:-1,progress:0});
+    writing.forEach(function(entry,i){
+      if(entry.type==='question')return;
+      var text=entry.speech.trim().replace(/\s+/g,' ');
+      if(i===index && joinIntro && first!==text)text=(first+' '+text).trim();
+      narrationCues.push({text:text,entry:i,progress:0});
     });
     narrationHasSpeech = narrationCues.some(function(cue) { return !!cue.text; });
     resetInkPlayback();
@@ -1826,7 +1888,7 @@
     activeWriting = -1;
     narrationCues.forEach(function(cue) { cue.progress = 0; });
     var reduce = prefersReducedMotion();
-    writing.forEach(function(entry) { window.LysnaInk.paint(entry,reduce ? 1 : 0); });
+    writing.forEach(function(entry) { window.LysnaInk.paint(entry,reduce || entry.type==='question' ? 1 : 0); });
     syncNarrationButton();
     advanceNarration();
   }
@@ -2076,6 +2138,7 @@
   window.addEventListener('resize',syncBoardViewport);
   if (window.visualViewport) window.visualViewport.addEventListener('resize',syncBoardViewport);
   function openSheet(data) {
+    endDictation(true);
     if (data) lastSheet = data;
     if (!lastSheet) return;
     stopWriting();
@@ -2119,12 +2182,18 @@
   function tutorApply(t) {
     wbAvatar.src = t === 'girl' ? 'images/tutor-girl.webp' : 'images/tutor-boy.webp';
     if (wbComposerAvatar) { wbComposerAvatar.src = wbAvatar.src; }
+    var launcher=document.querySelector('#wbLauncher img');
+    if(launcher)launcher.src=wbAvatar.src;
   }
   tutorApply(tutorGet());
   wbAvatarBtn.addEventListener('click', function () {
     var t = tutorGet() === 'girl' ? 'boy' : 'girl';
     try { window.localStorage.setItem('lysna-tutor', t); } catch (e) {}
     tutorApply(t);
+    if(!sheet.hidden && boardIsWriting()){
+      cancelNarrationUtterance();cueClock=null;fallbackReason='';cueOffset=0;
+      if(!wbPaused)advanceNarration();
+    }
     showToast(t === 'girl' ? T('chat.wbTutorGirl') : T('chat.wbTutorBoy'));
   });
 
@@ -2294,9 +2363,13 @@
       drainBoardQuestions();
     }, 0);
   }
-  var boardQueueBlocked = false;
   function drainBoardQuestions() {
-    if (!boardQuestions.length || boardQueueBlocked || followUp || sheet.hidden || wbPaused || boardExplanationActive || boardIsWriting() || narrationAudioToken || narrationUtterance || cueClock) return;
+    if (!boardQuestions.length || followUp || sheet.hidden || (dictation && dictation.board))return;
+    // The pupil is asking now. Finish the visible ink and release narration
+    // before sending, even when the voice is paused or unavailable.
+    if(boardExplanationActive || boardIsWriting() || wbPaused){
+      stopWriting(true);stopNarration();boardExplanationActive=false;setBoardPaused(false);
+    }
     var next = boardQuestions[0];
     if (next.token !== boardSessionToken) { boardQuestions = []; return; }
     sendBoardQuestion(next);
@@ -2315,7 +2388,6 @@
     boardExplanationActive = false;
     if (boardDrainTimer !== null) clearTimeout(boardDrainTimer);
     boardDrainTimer = null;
-    boardQueueBlocked = false;
     if (followUp) {
       var pending = followUp;
       followUp = null;
@@ -2326,6 +2398,7 @@
     paintFollowUp(null);
   }
   function wbChatSendNow() {
+    resetBoardRecording();
     var text = wbChatInput.value.trim();
     var attachment = boardAttachment;
     if ((!text && !attachment) || attachmentLoading || sheet.hidden) { return; }
@@ -2338,9 +2411,10 @@
     }
   }
   function enqueueBoardQuestion(question, attachment) {
+    var last=boardQuestions[boardQuestions.length-1];
+    if(last && last.question===question && !last.attachment && !attachment)return false;
     if (boardQuestions.length >= 5) { showToast(narrationCopy('قائمة الانتظار ممتلئة.', 'Question queue is full.', 'Warteschlange ist voll.')); return false; }
     boardQuestions.push({ question: question, attachment: attachment, token: boardSessionToken });
-    boardQueueBlocked = false;
     if (!followUp) paintFollowUp(null);
     scheduleBoardDrain();
     return true;
@@ -2353,14 +2427,24 @@
     wbChatInput.blur();
     paintFollowUp('loading');
     pending.slow = setTimeout(function () { if (followUp === pending) { paintFollowUp('slow'); } }, 12000);
-    pending.deadline = setTimeout(function () {
-      if (followUp !== pending) { return; }
-      followUp = null;
-      clearTimeout(pending.slow);
-      controller.abort();
-      boardQueueBlocked = true;
-      paintFollowUp('timeout');
-    }, 150000);
+    function finish(state,res){
+      if(followUp!==pending || pending.token!==boardSessionToken)return;
+      followUp=null;
+      clearTimeout(pending.slow);clearTimeout(pending.deadline);
+      if(boardQuestions[0]===item)boardQuestions.shift();
+      if(state && !wbChatInput.value.trim() && !boardAttachment){
+        wbChatInput.value=question;
+        if(attachment && (attachment.imageDataUrl || attachment.fileText))boardAttachment=attachment;
+      }
+      paintFollowUp(state);
+      if(state && res && res.data && res.data.error)wbSendStatus.textContent=res.data.error;
+      if(state && boardQuestions.length)showToast(wbSendStatus.textContent);
+      scheduleBoardDrain();
+    }
+    pending.deadline=setTimeout(function(){
+      if(followUp!==pending)return;
+      controller.abort();finish('timeout');
+    },85000);
     dispatchAiChat(question, {
       queuedBoardDispatch: true,
       onBoard: true,
@@ -2371,13 +2455,7 @@
       fileText: attachment && attachment.fileText,
       signal: controller.signal,
       onComplete: function (ok, res) {
-        if (followUp !== pending || pending.token !== boardSessionToken) { return; }
-        followUp = null;
-        clearTimeout(pending.slow);
-        clearTimeout(pending.deadline);
-        if (ok) { boardQuestions.shift(); } else { boardQueueBlocked = true; }
-        paintFollowUp(ok ? null : (res && res.data && res.data.signIn ? 'auth' : 'error'));
-        if (ok) scheduleBoardDrain();
+        finish(ok?null:(res && res.data && res.data.signIn ? 'auth':'error'),res);
       }
     });
   }
@@ -2393,11 +2471,17 @@
     if (paused && cueClock) clockPaint(performance.now());
     wbPaused = paused;
     if (paused) {
-      cancelNarrationUtterance();
+      clearTimeout(narrationStartWatch);
+      if(!(narrationAudioToken && window.LysnaGeminiTts && window.LysnaGeminiTts.pause()))cancelNarrationUtterance();
       cueClock = null;
       if (writingFrame) { cancelAnimationFrame(writingFrame); writingFrame = 0; }
       setNarrationState('paused');
     } else { syncNarrationButton(); }
+  }
+  function resumeBoard(){
+    setBoardPaused(false);
+    if(narrationAudioToken && window.LysnaGeminiTts && window.LysnaGeminiTts.resume())return;
+    advanceNarration();
   }
   wbPauseBtn.addEventListener('click', function() {
     if (followUp) return;
@@ -2405,8 +2489,7 @@
       setBoardPaused(false);
       resetInkPlayback();
     } else if (wbPaused) {
-      setBoardPaused(false);
-      advanceNarration();
+      resumeBoard();
     } else { setBoardPaused(true); }
   });
 
@@ -2433,10 +2516,12 @@
   });
   wbVolRange.addEventListener('input', function () {
     wbVolValue.textContent = wbVolRange.value + '%';
+    if(window.LysnaGeminiTts)window.LysnaGeminiTts.adjust(Number(wbVolRange.value)/100,voiceRate());
     try { window.localStorage.setItem('lysna-volume', wbVolRange.value); } catch (e) {}
   });
   wbVolRange.addEventListener('change', function() {
     if (wbPaused || !boardIsWriting() || fallbackReason) return;
+    if(narrationAudioToken && Number(wbVolRange.value)>0)return;
     if (cueClock) clockPaint(performance.now());
     var cue = narrationCues[narrationIndex];
     if (cue && cue.text && narrationState === 'muted') {
@@ -2448,49 +2533,8 @@
     advanceNarration();
   });
 
-  var wbRecording = false;
-  var activeBoardRecognition = null;
-  function resetBoardRecording() {
-    var pending = activeBoardRecognition;
-    activeBoardRecognition = null;
-    wbRecording = false;
-    wbMicBtn.classList.remove('is-on');
-    wbChatInput.placeholder = T('chat.wbChatPlaceholder');
-    if (pending) { try { pending.abort(); } catch (e) {} }
-  }
-  wbMicBtn.addEventListener('click', function () {
-    /* The composer is always visible now, so the mic just fills its input. */
-    var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!wbRecording) {
-      wbRecording = true;
-      wbMicBtn.classList.add('is-on');
-      wbChatInput.placeholder = T('chat.recording');
-      if (SpeechRec) {
-        var rec = new SpeechRec();
-        var recordingToken = boardSessionToken;
-        activeBoardRecognition = rec;
-        rec.lang = lang() === 'ar' ? 'ar-IQ' : lang() === 'de' ? 'de-DE' : 'en-US';
-        rec.onresult = function (ev) {
-          if (recordingToken !== boardSessionToken || activeBoardRecognition !== rec) { return; }
-          wbChatInput.value = Array.prototype.map.call(ev.results, function (r) { return r[0].transcript; }).join(' ');
-        };
-        rec.onend = function () {
-          if (activeBoardRecognition !== rec) { return; }
-          activeBoardRecognition = null;
-          wbRecording = false;
-          wbMicBtn.classList.remove('is-on');
-          wbChatInput.placeholder = T('chat.wbChatPlaceholder');
-          if (recordingToken === boardSessionToken && wbChatInput.value.trim()) { wbChatSendNow(); }
-        };
-        try { rec.start(); } catch (e) {}
-      }
-    } else {
-      wbRecording = false;
-      wbMicBtn.classList.remove('is-on');
-      wbChatInput.placeholder = T('chat.wbChatPlaceholder');
-      if (wbChatInput.value.trim()) { wbChatSendNow(); }
-    }
-  });
+  function resetBoardRecording(){if(dictation && dictation.board)endDictation(true);}
+  wbMicBtn.addEventListener('click',function(){toggleDictation(true);});
 
   /* ---------- download a standalone copy of the board ---------- */
   function inlineImagesInClone(clone) {

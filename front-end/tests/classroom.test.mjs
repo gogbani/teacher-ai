@@ -129,3 +129,64 @@ test('unavailable narration requests the fallback once, without starting another
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(failed,1);assert.equal(requests,1);
 });
+
+function streamApi(wire,keepOpen=false){
+  const ctx={window:{setTimeout,clearTimeout},TextDecoder,AbortController,fetch:async(_,opts)=>new Response(
+    new ReadableStream({start(c){
+      c.enqueue(new TextEncoder().encode(wire));
+      if(!keepOpen)c.close();
+      else opts.signal.addEventListener('abort',()=>c.error(Error('aborted')));
+    }}),{headers:{'content-type':'text/event-stream'}})};
+  vm.runInNewContext(js('api-client-v2'),ctx);
+  return ctx.window.LysnaApi;
+}
+test('a terminal SSE event settles immediately on an open CRLF connection',{timeout:1500},async()=>{
+  const wire='event: done\r\ndata: {"ok":true,"reply":"تم"}\r\n\r\n';
+  const response=await streamApi(wire,true).startLesson({});
+  assert.equal(response.data.reply,'تم');
+  const err=await streamApi('event: error\ndata: {"quota":true}\n\n',true).sendChat({});
+  assert.equal(err.ok,false); assert.equal(err.data.quota,true);
+});
+test('a broken connection retains only verified text and never replays a cancelled request',async()=>{
+  const draft='event: meta\ndata: {"sessionId":"abc"}\n\nevent: delta\ndata: {"text":"draft"}\n\n';
+  assert.equal((await streamApi(draft).sendChat({})).ok,false);
+  const wire=draft+'event: reply\ndata: {"text":"verified"}\n\n';
+  const result=await streamApi(wire).sendChat({});
+  assert.equal(result.data.partial,true);assert.equal(result.data.reply,'verified');assert.equal(result.data.sessionId,'abc');
+  const controller=new AbortController();
+  const cancelled=await streamApi(wire,true).sendChat({},controller.signal,{onReply:()=>controller.abort()});
+  assert.equal(cancelled.ok,false);
+});
+test('tap to resume, volume, pause and replay use the same audio download until cleared',async()=>{
+  let current,downloads=0,plays=0,blocked=0;
+  class Audio{
+    constructor(){current=this;}
+    play(){
+      if(++plays===1)return Promise.reject({name:'NotAllowedError'});
+      this.onplaying();
+    }
+    pause(){}
+  }
+  const ctx={window:{},Audio,AbortController,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
+    fetch:async()=>{downloads++;return new Response('fixture');}};
+  const tick=()=>new Promise(r=>setImmediate(r));
+  vm.runInNewContext(js('tts-gemini-v1'),ctx);
+  const player=ctx.window.LysnaGeminiTts;
+  player.speak('hello',{onblocked(){blocked++;}});await tick();
+  assert.equal(blocked,1);assert.ok(player.resume());assert.ok(player.pause());
+  player.adjust(.35,1.15);assert.equal(current.volume,.35);assert.equal(current.playbackRate,1.15);
+  assert.ok(player.resume());current.onended();player.speak('hello');await tick();assert.equal(downloads,1);
+  player.clear();player.speak('hello');await tick();assert.equal(downloads,2);
+});
+
+test('pausing during an in-flight clip keeps its download for resume',async()=>{
+  let resolveAudio,downloads=0,plays=0;
+  const ctx={window:{},Audio:class{play(){plays++;}pause(){}},AbortController,
+    URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
+    fetch:async()=>{downloads++;return new Promise(resolve=>{resolveAudio=resolve;});}};
+  vm.runInNewContext(js('tts-gemini-v1'),ctx);
+  const player=ctx.window.LysnaGeminiTts;
+  player.speak('hello');assert.ok(player.pause());resolveAudio(new Response('fixture'));
+  await new Promise(r=>setImmediate(r));assert.equal(plays,0);assert.ok(player.resume());
+  assert.equal(plays,1);assert.equal(downloads,1);
+});

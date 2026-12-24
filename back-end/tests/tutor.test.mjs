@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 
 const bundle = await build({stdin:{contents:[
   "export {default as app} from './src/index.ts'",
-  ...['pdfPages','editions','promptOptimizer','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize']
+  ...['pdfPages','editions','promptOptimizer','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize','rateLimit']
     .map(service=>"export * from './src/services/"+service+".ts'")
 ].join('\n'),resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
@@ -113,6 +113,17 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   const cookie=(await api.issueSessionCookie(env,'1')).split(';')[0];
   const post=(path,body)=>api.app.fetch(new Request('https://example.invalid/api/'+path,{method:'POST',headers:{cookie,'content-type':'application/json'},
     body:JSON.stringify({lang:'ar',lessonIndex:1,subjectPath,...body})}),env,{waitUntil(){}});
+  // A cached clip does not spend a slot or require a provider call.
+  const readKv=env.AI_CACHE.get;
+  env.AI_CACHE.get=async (key,mode)=>mode==='arrayBuffer' && key.startsWith('tts:v3:')?new ArrayBuffer(64):null;
+  const replay=await post('tts',{text:'الجمع'});
+  env.AI_CACHE.get=readKv;
+  assert.equal(replay.headers.get('x-tts-cache'),'hit');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM auth_throttle WHERE key IN ('tts:min:1','ai:day:1')").get().n,0);
+  for(let i=0;i<12;i++)assert.equal((await api.reserveAiQuota(DB,'speech-test',{narration:true})).allowed,true);
+  assert.equal((await api.reserveAiQuota(DB,'speech-test',{narration:true})).allowed,false);
+  assert.equal((await api.reserveAiQuota(DB,'speech-test')).allowed,true);
+  assert.equal(db.prepare("SELECT failures FROM auth_throttle WHERE key='ai:day:speech-test'").get().failures,13);
   const results=[answer({...valid,reply:'BAD DRAFT',blocks:[{...valid.blocks[0],formula:'2+2=5'}]}),answer(valid),answer({valid:true})];
   const sent=[];
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
@@ -365,4 +376,30 @@ test('the compact prompt keeps the lesson, source quote, page, notation and comp
   const {systemPrompt}=api.buildOptimizedTutorPrompt(input);
   for(const term of [quote,'الجمع','p.8','implicit_question','\\sqrt','\\frac','unavailable'])assert.ok(systemPrompt.includes(term),term);
   assert.ok(systemPrompt.length<6500,systemPrompt.length);
+});
+
+test('production routes lesson, independent review and voice through the authenticated gateway',async t=>{
+  const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'local',AI_GATEWAY_ID:'lysna',
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-2.5-flash',
+    GEMINI_COMPLEX_MODEL:'gemini-2.5-flash',GEMINI_TTS_MODEL:'gemini-2.5-flash-preview-tts'};
+  const base='https://gateway.ai.cloudflare.com/v1/local/lysna/google-ai-studio/v1beta/models/';
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    calls.push([url,options.headers['cf-aig-authorization'],options.redirect]);
+    if(url.endsWith(':generateContent'))return Response.json({error:{message:'mock'}},{status:403});
+    const text=JSON.stringify(calls.length===1?valid:{valid:true});
+    return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text}]},finishReason:'STOP'}]})+'\n\n');
+  });
+  assert.equal(api.gatewayReady(env),true);
+  const modelPreference=api.routeModelsForQuestion(env,{hasPdf:true,question:'احسب'});
+  await api.verifiedCompletion(env,{...request,modelPreference},policy);
+  await assert.rejects(api.callGeminiTts(env,{text:'الجمع'}),/mock/);
+  const streamed=base+'gemini-2.5-flash:streamGenerateContent?alt=sse';
+  assert.deepEqual(calls,[streamed,streamed,base+'gemini-2.5-flash-preview-tts:generateContent'].map(url=>[url,'Bearer test-token','error']));
+  for(const config of [{...env,GEMINI_BASE_URL:'https://example.invalid/v1beta'},{...env,AI_GATEWAY_TOKEN:''}]){
+    assert.equal(api.gatewayReady(config),false);
+    await assert.rejects(api.callGemini(config,request),/Gateway/);
+    await assert.rejects(api.callGeminiTts(config,{text:'x'}),/Gateway/);
+  }
+  assert.equal(calls.length,3);
 });

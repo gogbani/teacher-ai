@@ -53,11 +53,11 @@ AI_GATEWAY_ID = "lysna"
 GEMINI_BASE_URL = "https://gateway.ai.cloudflare.com/v1/f3017bb0e94c70ef25ac19cf81a4ae58/lysna/google-ai-studio/v1beta"
 # Optional gateway request hints (also set on the gateway object itself)
 AI_GATEWAY_CACHE_TTL = "0"
-GEMINI_MODEL = "gemini-3.5-flash-lite"
-# Use the healthy primary for multimodal lessons with extra reasoning as needed.
-GEMINI_COMPLEX_MODEL = "gemini-3.5-flash-lite"
-GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest"
-GEMINI_FALLBACK_MODELS = "gemini-flash-latest"
+GEMINI_MODEL = "gemini-2.5-flash"
+# Request the same ID for lessons and review. Google may redirect deprecated IDs.
+GEMINI_COMPLEX_MODEL = "gemini-2.5-flash"
+GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODELS = "gemini-flash-lite-latest"
 GEMINI_THINKING_LEVEL = "MINIMAL"
 GEMINI_REQUEST_TIMEOUT_MS = "180000"
 # Voice: Gemini Flash TTS (Kore female / Puck male by tutor avatar), Iraqi Arabic.

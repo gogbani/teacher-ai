@@ -1,8 +1,8 @@
 import type { Env } from '../types';
 
 /* Gemini (Google Generative Language API) completion client.
-   Prefer Cloudflare AI Gateway (GEMINI_BASE_URL → gateway.ai.cloudflare.com/…/google-ai-studio/v1beta)
-   so traffic is logged/cached/rate-limited. Falls back to direct Google URL only if unset.
+   Production uses the configured Cloudflare AI Gateway for all Gemini traffic.
+   Local development can use the provider URL directly.
    Curriculum grounding is injected into systemPrompt upstream (Vectorize / R2). */
 
 export interface AiCompletionResult {
@@ -109,19 +109,31 @@ function parseDocumentDataUrl(dataUrl: string): { mimeType: string; data: string
   return { mimeType: match[1].toLowerCase(), data: match[2].replace(/\s/g, '') };
 }
 
-function resolveBaseUrl(env: Env): string {
-  const configured = (env.GEMINI_BASE_URL || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-  const accountId = (env.CLOUDFLARE_ACCOUNT_ID || '').trim();
-  const gatewayId = (env.AI_GATEWAY_ID || '').trim();
-  if (accountId && gatewayId) {
-    return `https://gateway.ai.cloudflare.com/v1/${accountId}/${gatewayId}/google-ai-studio/v1beta`;
-  }
-  return DEFAULT_DIRECT_BASE;
+// All model attempts (including review and voice) share the same provider
+// endpoint. Production must never fall through to a direct Google request.
+function gatewayBase(env:Env):string {
+  const account=env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const gateway=env.AI_GATEWAY_ID?.trim();
+  return account && gateway
+    ? `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(account)}/${encodeURIComponent(gateway)}/google-ai-studio/v1beta`
+    : '';
 }
-
+function resolveBaseUrl(env: Env): string {
+  const configured=(env.GEMINI_BASE_URL || '').trim().replace(/\/+$/, '');
+  const expected=gatewayBase(env);
+  if(env.ENVIRONMENT==='production'){
+    if(!expected || (configured && configured!==expected) || !env.AI_GATEWAY_TOKEN?.trim())
+      throw new Error('Cloudflare AI Gateway configuration is incomplete or does not match its binding.');
+    return expected;
+  }
+  return configured || expected || DEFAULT_DIRECT_BASE;
+}
 function isAiGatewayUrl(baseUrl: string): boolean {
-  return baseUrl.includes('gateway.ai.cloudflare.com');
+  return new URL(baseUrl).origin==='https://gateway.ai.cloudflare.com';
+}
+export function gatewayReady(env:Env):boolean {
+  try { return isAiGatewayUrl(resolveBaseUrl(env)) && !!env.AI_GATEWAY_TOKEN?.trim(); }
+  catch { return false; }
 }
 
 function thinkingLevel(env: Env): string {
@@ -139,6 +151,9 @@ function requestTimeoutMs(env: Env): number {
 function buildThinkingConfig(env: Env, model: string): Record<string, unknown> | undefined {
   const m = model.toLowerCase();
   const level = thinkingLevel(env);
+  // The deprecated 2.5 Flash ID can be served by a 3.x replacement.
+  // Do not send version-specific thinking flags for the redirected ID.
+  if (m==='gemini-2.5-flash') return undefined;
   if (m.startsWith('gemini-2.5')) {
     /* Gemini 2.5 uses thinkingBudget (0 disables thinking); thinkingLevel causes HTTP 400. */
     const budget = level === 'MINIMAL' ? 0 : level === 'LOW' ? 512 : level === 'MEDIUM' ? 2048 : -1;
@@ -433,6 +448,7 @@ export async function callGemini(
           : `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
         return fetch(endpoint, {
           method: 'POST',
+          redirect: 'error',
           headers,
           body: JSON.stringify(body),
           signal: controller.signal,
@@ -456,6 +472,7 @@ export async function callGemini(
           );
           res = await sendFetch(true);
         } else {
+          if (res.status===404) coolingUntil.set(healthKey,Date.now()+60000);
           if (res.status===429 || res.status>=500) {
             const seconds=Number(res.headers.get('retry-after'));
             coolingUntil.set(healthKey,Date.now()+1000*Math.min(120,Math.max(5,seconds || 30)));
@@ -698,6 +715,8 @@ export async function callGeminiTts(
   const baseUrl = resolveBaseUrl(env);
   const errors: string[] = [];
 
+  // Retries share a deadline so the browser can still use its fallback.
+  const audioSignal=AbortSignal.timeout(9500);
   for (const model of models) {
     const tryOnce = async (withLanguage: boolean) => {
       const speechConfig: Record<string, unknown> = {
@@ -710,13 +729,14 @@ export async function callGeminiTts(
       };
       const res = await fetch(`${baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
+        redirect: 'error',
         headers: buildGeminiHeaders(env, apiKey, {
           stream: false,
           model,
           omitProviderKey: gateway,
         }),
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(9500),
+        signal: audioSignal,
       });
       const data = (await res.json().catch(() => null)) as GeminiResponse | null;
       if (!res.ok) {

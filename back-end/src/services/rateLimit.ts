@@ -229,11 +229,13 @@ async function tryReserve(
 export async function reserveAiQuota(
   db: D1Database,
   accountId: string,
-  opts: { ip?: string; estimatedTokens?: number } = {},
+  opts: { ip?: string; estimatedTokens?: number; narration?: boolean } = {},
 ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
   const estimated = Math.max(0, Math.floor(opts.estimatedTokens || 0));
   const checks: Array<[string, ThrottlePolicy, number]> = [
-    [`ai:min:${accountId}`, AI_MINUTE_POLICY, 1],
+    // A narrated lesson can contain many short cues. Protect the pupil's
+    // question slots while retaining the combined daily and IP limits.
+    [`${opts.narration ? 'tts' : 'ai'}:min:${accountId}`, AI_MINUTE_POLICY, 1],
     [`ai:day:${accountId}`, AI_DAY_POLICY, 1],
   ];
   if (estimated > 0) checks.push([`ai:tok:${accountId}`, AI_TOKEN_DAY_POLICY, estimated]);

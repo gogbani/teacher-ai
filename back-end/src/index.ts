@@ -65,7 +65,7 @@ import { QualityError } from './services/quality';
 import { learningPlan, teachingPlan, understand } from './services/learning';
 import { lessonSources } from './services/lessonSources';
 import { callGeminiCached, purgeAccountArchive } from './services/aiCache';
-import { callGeminiTts, routeModelsForQuestion } from './services/gemini';
+import { callGeminiTts, routeModelsForQuestion, gatewayReady } from './services/gemini';
 import { getOrGenerateIllustration } from './services/illustration';
 import {
   buildOptimizedTutorPrompt,
@@ -320,7 +320,7 @@ app.get('/api/health', async (c) => {
 
   return c.json({
     ok: dbOk && binding.ok && r2Ok,
-    tutorVersion: 'verified-lesson-v6',
+    tutorVersion: 'verified-lesson-v7',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -341,9 +341,9 @@ app.get('/api/health', async (c) => {
     aiGateway: {
       id: c.env.AI_GATEWAY_ID || null,
       accountId: c.env.CLOUDFLARE_ACCOUNT_ID || null,
-      geminiBaseViaGateway: Boolean(
-        (c.env.GEMINI_BASE_URL || '').includes('gateway.ai.cloudflare.com'),
-      ),
+      geminiBaseViaGateway: gatewayReady(c.env),
+      complexModel: c.env.GEMINI_COMPLEX_MODEL || c.env.GEMINI_MODEL,
+      narrationModel: c.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts',
       authTokenConfigured: Boolean((c.env.AI_GATEWAY_TOKEN || '').trim()),
       cacheTtl: c.env.AI_GATEWAY_CACHE_TTL || null,
       skipCache: true,
@@ -419,7 +419,7 @@ async function edgeTtsFallback(
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text, voice, rate: '+0%', pitch: '+0Hz' }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(2000),
     });
     if (!res.ok) return null;
     const audio = await res.arrayBuffer();
@@ -453,33 +453,17 @@ app.post('/api/tts', async (c) => {
   if (!text) return c.json({ ok: false, error: 'text is required.' }, 400);
 
   const ttsAccount = await currentAccount(c);
-  if (ttsAccount) {
-    const quota = await reserveAiQuota(c.env.DB, ttsAccount.id, { ip: clientIp(c) });
-    if (!quota.allowed) {
-      return c.json(
-        {
-          ok: false,
-          quota: true,
-          error: 'AI usage limit reached for this account. Please try again later.',
-          retryAfterSeconds: quota.retryAfterSeconds,
-        },
-        429,
-      );
-    }
-  }
-
   const gender = String(body.gender || '').toLowerCase() === 'male' ? 'male' : 'female';
   const voice = c.env.GEMINI_TTS_VOICE || (gender === 'male' ? 'Puck' : 'Kore');
   const requestedLanguage = String(body.lang || '').toLowerCase().split('-')[0];
   const language = requestedLanguage === 'en' ? 'en-US' : requestedLanguage === 'de' ? 'de-DE'
     : requestedLanguage === 'ar' ? 'ar-IQ' : c.env.GEMINI_TTS_LANGUAGE || 'ar-IQ';
-  /* TTS quota is tiny (free tier ~10 calls/day), so identical narration
-     segments are served from KV forever-ish and never hit Gemini twice. */
+  // Authenticated, per-account replays need no additional provider quota.
   const cacheKey = `tts:v3:${await sha256Hex(`${ttsAccount?.id || ""}|${voice}|${language}|${text}`)}`;
   if (c.env.AI_CACHE) {
     try {
       const hit = await c.env.AI_CACHE.get(cacheKey, 'arrayBuffer');
-      if (hit) {
+      if (hit && hit.byteLength>44) {
         return new Response(hit, {
           headers: {
             'content-type': 'audio/wav',
@@ -491,6 +475,21 @@ app.post('/api/tts', async (c) => {
       }
     } catch {
       /* fall through to generation */
+    }
+  }
+
+  if (ttsAccount) {
+    const quota = await reserveAiQuota(c.env.DB, ttsAccount.id, { ip: clientIp(c), narration:true });
+    if (!quota.allowed) {
+      return c.json(
+        {
+          ok: false,
+          quota: true,
+          error: 'Narration limit reached. Please try again later.',
+          retryAfterSeconds: quota.retryAfterSeconds,
+        },
+        429, {'Retry-After':String(quota.retryAfterSeconds)},
+      );
     }
   }
 
@@ -536,7 +535,7 @@ app.post('/api/tts', async (c) => {
     const edge = language.startsWith('ar') ? await edgeTtsFallback(c.env, text, gender) : null;
     if (edge) return edge;
     return c.json(
-      { ok: false, error: err instanceof Error ? err.message : 'TTS failed.' },
+      { ok: false, error: 'Narration temporarily unavailable.' },
       502,
     );
   }
@@ -1436,7 +1435,7 @@ async function executeTutorTurn(
     const payload = {
       ok: false,
       quota: true,
-      error: 'AI usage limit reached for this account. Please try again later.',
+      error: lang==='ar' ? 'وصلت إلى حدّ الاستخدام مؤقتاً. حاول بعد '+quota.retryAfterSeconds+' ثانية.' : 'AI usage limit reached. Please retry in '+quota.retryAfterSeconds+' seconds.',
       retryAfterSeconds: quota.retryAfterSeconds,
     };
     if (sse) await sse('error', payload);
