@@ -172,6 +172,10 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   assert.equal(again.learning.samples,1);
   assert.equal(sent.length,9);
   assert.equal(results.length,0);
+  const unavailable=await (await post('chat',{message:'وضح خطوة الجمع',stream:true})).text();
+  assert.match(unavailable,/event: error/);
+  assert.match(unavailable,/تعذّر الاتصال بخدمة المدرّس/);
+  assert.doesNotMatch(unavailable,/حدّد خطوة واحدة|event: reply|event: done/);
 });
 
 test('CSV chapter metadata and explicit page markers stay aligned', async()=>{
@@ -395,11 +399,25 @@ test('production routes lesson, independent review and voice through the authent
   await api.verifiedCompletion(env,{...request,modelPreference},policy);
   await assert.rejects(api.callGeminiTts(env,{text:'الجمع'}),/mock/);
   const streamed=base+'gemini-2.5-flash:streamGenerateContent?alt=sse';
-  assert.deepEqual(calls,[streamed,streamed,base+'gemini-2.5-flash-preview-tts:generateContent'].map(url=>[url,'Bearer test-token','error']));
+  assert.deepEqual(calls,[streamed,streamed,base+'gemini-2.5-flash-preview-tts:generateContent'].map(url=>[url,'Bearer test-token','manual']));
   for(const config of [{...env,GEMINI_BASE_URL:'https://example.invalid/v1beta'},{...env,AI_GATEWAY_TOKEN:''}]){
     assert.equal(api.gatewayReady(config),false);
     await assert.rejects(api.callGemini(config,request),/Gateway/);
     await assert.rejects(api.callGeminiTts(config,{text:'x'}),/Gateway/);
   }
   assert.equal(calls.length,3);
+});
+
+test('a gateway redirect never forwards either request to another host',async t=>{
+  const env={ENVIRONMENT:'production',CLOUDFLARE_ACCOUNT_ID:'local',AI_GATEWAY_ID:'lysna',
+    GEMINI_API_KEY:'test-only',AI_GATEWAY_TOKEN:'test-token',GEMINI_MODEL:'gemini-2.5-flash'};
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    calls.push([new URL(url).origin,init.redirect]);
+    return new Response(null,{status:307,headers:{location:'https://example.invalid/redirect'}});
+  });
+  await assert.rejects(api.callGemini(env,request),/HTTP 307/);
+  await assert.rejects(api.callGeminiTts(env,{text:'test'}),/HTTP 307/);
+  assert.ok(calls.length>=2);
+  for(const call of calls) assert.deepEqual(call,['https://gateway.ai.cloudflare.com','manual']);
 });

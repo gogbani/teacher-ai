@@ -320,7 +320,7 @@ app.get('/api/health', async (c) => {
 
   return c.json({
     ok: dbOk && binding.ok && r2Ok,
-    tutorVersion: 'verified-lesson-v7',
+    tutorVersion: 'verified-lesson-v8',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -1630,6 +1630,7 @@ async function executeTutorTurn(
   } catch (err) {
     await reconcileAiTokens(c.env.DB,account.id,estimatedBudget,err instanceof QualityError ? err.tokens : 0);
     const unsupported = err instanceof QualityError && err.reason==='insufficient evidence';
+    const providerFailed = err instanceof QualityError && err.reason==='provider';
     await logAiUsage(c.env.DB, {
       sessionId: session.id,
       endpoint,
@@ -1637,12 +1638,14 @@ async function executeTutorTurn(
       model: c.env.GEMINI_MODEL || 'unknown',
       latencyMs: Date.now() - geminiStartedAt,
       status: 'error',
-      stages: { ...stages, gemini: Date.now() - geminiStartedAt },
+      stages: { ...stages, gemini: Date.now() - geminiStartedAt, provider_error: providerFailed ? 1 : 0 },
     });
     const payload = {
       ok: false,
       sessionId: session.id,
-      error: unsupported
+      error: providerFailed
+        ? (lang==='ar'?'تعذّر الاتصال بخدمة المدرّس مؤقتاً. أعد المحاولة بنفس السؤال.':'The tutor service is temporarily unavailable. Please retry the same question.')
+        : unsupported
         ? (lang==='ar'?'لم أجد في الدرس المحدد دليلاً يكفي للإجابة. حدّد الفقرة أو السؤال.':'I need the exact question or paragraph from this lesson.')
         : (lang==='ar'?'تعذّر التحقق من إجابة كاملة. أعد المحاولة أو حدّد خطوة واحدة.':'A complete answer could not be verified. Please retry or ask about one step.'),
     };
@@ -1891,6 +1894,7 @@ async function handlePractice(
   } catch (err) {
     await reconcileAiTokens(c.env.DB,account.id,estimated,err instanceof QualityError ? err.tokens : 0);
     if (err instanceof QualityError && err.reason==='insufficient evidence') return fail(422,unavailable);
+    if (err instanceof QualityError && err.reason==='provider') return fail(502,lang==='ar'?'تعذّر الاتصال بخدمة المدرّس مؤقتاً. لم تسجّل عليك نتيجة.':'The tutor service is temporarily unavailable. No score recorded.');
     return fail(502,lang==='ar'?'تعذّر التحقق من التمرين. لم تسجّل عليك نتيجة.':'Exercise verification failed. No score recorded.');
   }
   await reconcileAiTokens(c.env.DB,account.id,estimated,completion.promptTokens+completion.completionTokens);

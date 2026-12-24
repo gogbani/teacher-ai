@@ -42,6 +42,8 @@ interface GeminiResponse {
   };
 }
 
+// Workers supports manual redirects without a compatibility flag. Treat any
+// 3xx as a failed attempt and never forward gateway credentials to Location.
 const DEFAULT_DIRECT_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const DEFAULT_TIMEOUT_MS = 180_000;
 
@@ -448,7 +450,7 @@ export async function callGemini(
           : `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
         return fetch(endpoint, {
           method: 'POST',
-          redirect: 'error',
+          redirect: 'manual',
           headers,
           body: JSON.stringify(body),
           signal: controller.signal,
@@ -729,7 +731,7 @@ export async function callGeminiTts(
       };
       const res = await fetch(`${baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
-        redirect: 'error',
+        redirect: 'manual',
         headers: buildGeminiHeaders(env, apiKey, {
           stream: false,
           model,
