@@ -13,6 +13,8 @@ export interface AiCompletionResult {
   latencyMs: number;
   finishReason?: string;
   repaired?: boolean;
+  generationMs?: number;
+  reviewMs?: number;
 }
 
 interface GeminiPart {
@@ -377,6 +379,7 @@ export async function callGemini(
     groundedCurriculum?: boolean;
     /** When true (default), use streamGenerateContent. */
     stream?: boolean;
+    deadline?:number;
     onChunk?: (delta: string, fullSoFar: string) => void;
     /** Difficulty-routed model order (see routeModelsForQuestion). */
     modelPreference?: string[];
@@ -400,11 +403,13 @@ export async function callGemini(
 
   for (const model of candidates) {
     const attemptStartedAt = Date.now();
+    const remaining=Math.min(timeoutMs,(params.deadline || (attemptStartedAt+timeoutMs))-attemptStartedAt);
+    if(remaining<1000)break;
     const controller = new AbortController();
     let emittedText = false;
     let firstTextMs: number | null = null;
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    const firstTextTimeout = useStream ? setTimeout(() => controller.abort(), Math.min(20000, timeoutMs)) : undefined;
+    const timeout = setTimeout(() => controller.abort(), remaining);
+    const firstTextTimeout = useStream ? setTimeout(() => controller.abort(), Math.min(15000, remaining)) : undefined;
 
     try {
       const headers = buildGeminiHeaders(env, apiKey, { stream: useStream, model });
@@ -668,7 +673,7 @@ export async function callGeminiTts(
       [
         (env.GEMINI_TTS_MODEL || '').trim(),
         'gemini-2.5-flash-preview-tts',
-        'gemini-2.5-flash-tts',
+        // Fall back to the configured edge narrator or browser after the preview voice.
       ].filter(Boolean),
     ),
   );
@@ -693,7 +698,7 @@ export async function callGeminiTts(
           omitProviderKey: gateway,
         }),
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(9500),
       });
       const data = (await res.json().catch(() => null)) as GeminiResponse | null;
       if (!res.ok) {

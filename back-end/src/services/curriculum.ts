@@ -1,3 +1,4 @@
+import { bioReader, editions, printedMap, retiredSource } from './editions';
 import type {
   Env,
   LessonCatalogItem,
@@ -29,6 +30,7 @@ interface CachedIndex {
 }
 
 interface MarkdownLessonChunk {
+  file?:string;
   index: number;
   title: string;
   page?: number;
@@ -58,9 +60,9 @@ export interface LoadSubjectBundleOptions {
   sessionId?: string | null;
   grade?: string | null;
   subject?: string | null;
-  /** Skip expensive PDF listing; tutor path only needs a direct key when present. */
+  /** Legacy caller flag. The lesson always resolves its own file. */
   resolvePdf?: boolean;
-  /** When false, skip loading companion .md (Vectorize supplies passages). */
+  /** Legacy flag. Validate vector hits against the R2 text on every loaded bundle. */
   loadMarkdown?: boolean;
 }
 
@@ -249,7 +251,7 @@ export async function getPromptFilesIndex(env: Env): Promise<PromptFilesIndex> {
   }
 
   // Shared catalog cache survives isolate eviction; R2 remains authoritative.
-  const cacheKey = 'curriculum:catalog:v2';
+  const cacheKey = 'curriculum:catalog:v5';
   try {
     const shared = await env.AI_CACHE?.get<PromptFilesIndex>(cacheKey, 'json');
     if (shared?.version === 2 && Array.isArray(shared.files) && shared.files.length &&
@@ -279,7 +281,7 @@ export async function getPromptFilesIndex(env: Env): Promise<PromptFilesIndex> {
     if (!gradeFolder || !subject) continue;
     if (rest[0] === 'imgs') continue;
     const fileName = rest.join('/');
-    if (!fileName || fileName.includes('/')) continue;
+    if (!fileName || fileName.includes('/') || retiredSource(key)) continue;
 
     const mapKey = `${gradeFolder}/${subject}`;
     if (!grouped.has(mapKey)) {
@@ -572,15 +574,15 @@ export async function loadSubjectBundle(
   }
 
   const prefix = r2PrefixForEntry(entry);
-  const wantMd = opts.loadMarkdown !== false;
-  const mdNames = preferPrimaryFiles(entry.markdownFiles || []);
+  const corrected=editions.filter(b=>entry.pdfFiles?.includes(b.pdf));
+  const mdNames = corrected.length ? [] : preferPrimaryFiles(entry.markdownFiles || []);
   const txtNames = preferPrimaryFiles(entry.textFiles || []);
-  const csvNames = preferPrimaryFiles(entry.csvFiles || []);
+  const csvNames = corrected.length ? corrected.map(b=>'lysna-v5-'+b.end+'.csv') : preferPrimaryFiles(entry.csvFiles || []);
 
   const [mdTexts, txtTexts, csvTexts] = await Promise.all([
-    wantMd ? Promise.all(mdNames.map((name) => readObjectText(env, `${prefix}/${name}`))) : Promise.resolve([]),
-    wantMd ? Promise.all(txtNames.map((name) => readObjectText(env, `${prefix}/${name}`))) : Promise.resolve([]),
-    Promise.all(csvNames.map((name) => readObjectText(env, `${prefix}/${name}`))),
+    Promise.all(mdNames.map((name) => readObjectText(env, `${prefix}/${name}`))),
+    Promise.all(txtNames.map((name) => readObjectText(env, `${prefix}/${name}`))),
+    corrected.length ? Promise.resolve(corrected.map(printedMap)) : Promise.all(csvNames.map((name) => readObjectText(env, `${prefix}/${name}`))),
   ]);
 
   /* .txt sources become lesson chunks too (wrapped in a synthetic ### heading). */
@@ -593,22 +595,69 @@ export async function loadSubjectBundle(
     .filter(Boolean);
   const markdownText = [...mdTexts.filter(Boolean), ...wrappedTxt].join('\n\n');
   const csvText = csvTexts.filter(Boolean).join('\n\n');
-  if (wantMd && !markdownText && !csvText) {
+  if (!markdownText && !csvText) {
     throw new Error(`Missing subject lesson files in R2: ${prefix}/`);
   }
 
   const [stage, className, subject] = entry.subjectPath.split('/');
   const primaryMd = mdNames[0] || entry.markdownFiles?.[0] || '';
-  const bookTitle =
+  const bookTitle = corrected[0]?.name ||
     yamlField(mdTexts[0] || '', 'title') ||
     primaryMd.replace(/\.md$/i, '') ||
     subject;
   const declared = yamlField(mdTexts[0] || '', 'source_pdf')?.replace(/^["']|["']$/g,'');
-  const pdfKey = declared && entry.pdfFiles?.includes(declared) ? prefix+'/'+declared : pickPdfKey(entry, primaryMd);
+  const pdfKey = corrected.length ? prefix+'/'+corrected[0].pdf : declared && entry.pdfFiles?.includes(declared) ? prefix+'/'+declared : pickPdfKey(entry, primaryMd);
 
-  const csvRows = csvTexts.flatMap(parseCsvRows);
-  let catalog = catalogFromCsv(csvRows, bookTitle);
-  let markdownChunks = parseMarkdownLessons(markdownText);
+  const maps=csvTexts.map(parseCsvRows);
+  const csvRows=maps.flat();
+  const original=catalogFromCsv(csvRows,bookTitle);
+  const prior=new Map(original.map(x=>[normalizeText(x.lessonPageName),x.index]));
+  const used=new Set<number>();
+  let extra=original.length;
+  const stem=(s:string)=>normalizeText(s.replace(/^subjects_/,'').replace(/\.(md|pdf|csv)$/i,'').replace(/-/g,' '));
+  const bookFor=(file:string)=>{
+    const header=yamlField(mdTexts[mdNames.indexOf(file)]||'','source_pdf')?.replace(/^["']|["']$/g,'');
+    const exact=entry.pdfFiles?.find(p=>p===header) || entry.pdfFiles?.find(p=>stem(p)===stem(file));
+    return exact ? prefix+'/'+exact : null;
+  };
+  let catalog=maps.flatMap((rows,i)=>{
+    const printed=corrected[i];
+    const file=mdNames.find(n=>stem(n)===stem(csvNames[i])) || (mdNames.length===1?mdNames[0]:undefined);
+    const part=maps.length>1 ? printed?.name || file?.replace(/\.md$/,'').replace(/-/g,' ') || csvNames[i] : undefined;
+    const target=printed ? prefix+'/'+printed.pdf : file && bookFor(file) || (maps.length===1 ? pdfKey : null);
+    if(maps.length>1 && !target) throw Error('Unresolved textbook part');
+    // Printed indexes can repeat an identical problem-solving strategy in
+    // another chapter. Split by its verified start, not by the normalized title.
+    const sections=printed ? printed.starts.map((start,i)=>{
+      const section=rows.filter(row=>row.page>=start && row.page<(printed.starts[i+1] || printed.end+1));
+      const item=catalogFromCsv(section,printed.name)[0];
+      return {...item,index:i+1};
+    }) : catalogFromCsv(rows,part || bookTitle);
+    return sections.map(item=>{
+      // Preserve existing progress IDs. An identical heading in a second volume gets a new ID.
+      const previous=prior.get(normalizeText(item.lessonPageName))!;
+      item.index=printed ? printed.offset+item.index : used.has(previous) ? ++extra : previous;
+      used.add(item.index);
+      item.pdfKey=target || undefined;
+      item.sourceMarkdown=file;
+      item.part=part;
+      return item;
+    });
+  });
+  if (entry.pdfFiles?.includes(bioReader) && pdfKey?.endsWith('/كتاب الاحياء المنقح 2025.pdf')) {
+    // The ministry reader has 136 pages. Its pages 1-136 correspond to
+    // pages 3-138 of the scanned book. Keep images tied to the original scan.
+    catalog=catalog.filter(l=>l.imagePath || (l.sourcePdfPage!>=3 && l.sourcePdfPage!<=138));
+    for(const item of catalog) if(!item.imagePath){
+      item.pdfKey=prefix+'/'+bioReader;
+      item.bookDisplayName='علم الأحياء للثالث المتوسط · نسخة ١٣٦ صفحة';
+      item.sourcePages=item.sourcePages!.filter(p=>p>=3&&p<=138).map(p=>p-2);
+      item.sourcePdfPage=item.sourcePages[0];
+    }
+  }
+  // Parse each book separately so a page transcript cannot swallow the next volume.
+  let markdownChunks = mdTexts.flatMap((body,i)=>parseMarkdownLessons(body).map(c=>({...c,file:mdNames[i]} as MarkdownLessonChunk)))
+    .concat(wrappedTxt.flatMap(body=>parseMarkdownLessons(body)));
   if (!catalog.length && markdownChunks.some(chunk=>!chunk.chapter)) {
     markdownChunks = markdownChunks.filter(chunk=>!chunk.chapter);
   }
@@ -623,7 +672,7 @@ export async function loadSubjectBundle(
   } else {
     for (const item of catalog) {
       const mdHit = markdownChunks.find(
-        (c) => !c.page && !c.chapter && normalizeText(c.title) === normalizeText(item.lessonPageName),
+        (c) => (!item.sourceMarkdown || item.sourceMarkdown===c.file) && !c.page && !c.chapter && normalizeText(c.title) === normalizeText(item.lessonPageName),
       );
       if (mdHit) item.lessonBodyText = mdHit.body.slice(0, 1600);
     }
@@ -668,8 +717,8 @@ export async function loadSubjectBundle(
     },
     lessonCatalog: catalog,
     sourceDependencies: {
-      books: mdNames.map((markdownFile, idx) => ({
-        pdfSource: (entry.pdfFiles || [])[idx] || (entry.pdfFiles || [])[0],
+      books: corrected.length ? corrected.map(b=>({pdfSource:b.pdf,pdfPageCount:b.pages ?? b.end,markdownFile:'lysna-v5-'+b.end+'.csv',authority:'وزارة التربية العراقية'})) : mdNames.map((markdownFile, idx) => ({
+        pdfSource: bookFor(markdownFile)?.split('/').pop() || entry.pdfFiles?.[idx],
         markdownFile,
         authority: 'جمهورية العراق — وزارة التربية',
       })),
@@ -695,9 +744,21 @@ export async function loadSubjectBundle(
   return bundle;
 }
 
-/**
- * Keep only paragraphs near the student's question tokens (not the whole lesson body).
- */
+/** Restrict the prompt and retrieval to the selected book, including duplicate headings. */
+export function forLesson(bundle:LoadedSubjectBundle,lesson:LessonCatalogItem):LoadedSubjectBundle {
+  if(!lesson.part && (!lesson.pdfKey || lesson.pdfKey===bundle.pdfKey)) return bundle;
+  const markdownChunks = lesson.part && lesson.sourceMarkdown ? bundle.markdownChunks.filter(c=>c.file===lesson.sourceMarkdown) : bundle.markdownChunks;
+  const pdfKey=lesson.pdfKey || bundle.pdfKey;
+  const pdf=pdfKey?.split('/').pop();
+  const books=bundle.pack.sourceDependencies?.books?.filter(b=>b.pdfSource===pdf);
+  const entry={...bundle.entry, pdfFiles:pdf ? [pdf] : [],
+    markdownFiles:lesson.sourceMarkdown ? [lesson.sourceMarkdown] : [],
+    csvFiles:lesson.sourceMarkdown ? bundle.entry.csvFiles?.filter(f=>f===('subjects_'+lesson.sourceMarkdown!.replace(/\.md$/i,'.csv'))) : []};
+  return {...bundle,entry,pdfKey,markdownChunks,
+    pack:{...bundle.pack,sourceDependencies:{books},systemPrompt:bundle.pack.systemPrompt?.split('الملفات:')[0],
+      lessonCatalog:lesson.part ? bundle.pack.lessonCatalog?.filter(l=>l.part===lesson.part) : bundle.pack.lessonCatalog}};
+}
+
 export function extractRelevantMarkdownWindow(
   body: string,
   query: string,

@@ -98,3 +98,34 @@ test('the board passes nested roots, Arabic digits and fractions to the actual K
   assert.ok(html.includes('vendor/katex/katex.min.css'));
   assert.ok(html.indexOf('vendor/katex/katex.min.js')>=0 && html.indexOf('vendor/katex/katex.min.js')<html.indexOf('js/whiteboard-ink-v1.js'));
 });
+
+test('molecule renderers draw the right number of schematic bonds',()=>{
+  for(const [formula,n] of [['N2',3],['HCl',1],['NH3',3],['CH4',4]]){
+    assert.equal(draw({kind:'molecule',labels:[formula]}).filter(node=>node.tag==='path').length,n);
+  }
+});
+
+test('refresh restores only this pupil’s pending exercise, including used hints and review queue',()=>{
+  const board=js('chat-settings-board-v7'),store=new Map(),seen=[];
+  const context={accountState:{id:'a'},sessionLoadRequest:0,sel:null,tutorMode:0,
+    sessionState:{sessionId:'s',subjectPath:'book',lessonIndex:4,lessonTopic:'الجمع'},
+    showChat(){},showLessonZoneChip(){},addMsg:(_,t)=>seen.push(t),
+    window:{sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)}}};
+  vm.runInNewContext(board.slice(board.indexOf('  var drill ='),board.indexOf('  function dispatchAiChat(')),context);
+  context.drill={zone:context.drillZone(),lesson:4,hints:1,problem:{exerciseId:'ex1',problem:'2+2'}};
+  context.reviewQueue=[3];context.storeExercise();
+  context.sessionState={};context.drill=null;context.reviewQueue=[];
+  context.accountState.id='b';context.resumeExercise();assert.equal(context.drill,null);
+  context.accountState.id='a';context.resumeExercise();
+  assert.deepEqual(seen,['2+2']);assert.equal(context.drill.hints,1);assert.equal(context.reviewQueue[0],3);
+  assert.equal(context.tutorMode,2);context.resetDrill();assert.equal(store.size,0);
+});
+
+test('unavailable narration requests the fallback once, without starting another preload',async()=>{
+  let failed=0,requests=0;
+  const ctx={window:{},AbortController,fetch:async()=>{requests++;return new Response(null,{status:403});}};
+  vm.runInNewContext(js('tts-gemini-v1'),ctx);
+  ctx.window.LysnaGeminiTts.speak('مرحبا',{preload:'ثانيا',onerror(){failed++}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(failed,1);assert.equal(requests,1);
+});

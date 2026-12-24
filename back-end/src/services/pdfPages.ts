@@ -32,19 +32,29 @@ export async function readBookPages(env:Env,key:string,requested:number[],limit:
   if (!(limit>0)) return;
   const info=await env.LESSONS_BUCKET.head(key);
   if (!info || !info.size || info.size>maxBookBytes) return;
-  const pages=info.size<=limit ? [] : requested.filter(n=>Number.isSafeInteger(n)&&n>0).slice(0,3);
-  if (info.size>limit && !pages.length) return;
+  const pages=[...new Set(requested.filter(n=>Number.isSafeInteger(n)&&n>0))].slice(0,3);
+  if (!pages.length) return;
   const cacheKey='pdf-excerpt:v1:'+info.etag+':'+pages.join('-');
-  if (pages.length && env.AI_CACHE) {
-    const cached=await env.AI_CACHE.get(cacheKey,'arrayBuffer').catch(()=>null);
+  const readCached=async()=>{
+    const cached=await env.AI_CACHE?.get(cacheKey,'arrayBuffer').catch(()=>null);
     if (cached && cached.byteLength<=limit) return {bytes:new Uint8Array(cached),pages};
-  }
+  };
+  const hit=await readCached();
+  if (hit) return hit;
+  const queued=reading;
+  // Do not drop a concurrent lesson. Wait briefly for the reader and check KV again.
+  const deadline=Date.now()+2500;
+  while (reading && Date.now()<deadline) await new Promise<void>(resolve=>setTimeout(resolve,60));
   if (reading) return;
   reading=true;
   try {
+    if(queued){
+      const ready=await readCached();
+      if(ready)return ready;
+    }
     const object=await env.LESSONS_BUCKET.get(key,{onlyIf:{etagMatches:info.etag}});
     if (!object || !('body' in object) || object.size!==info.size) return;
-    if (info.size<=limit) return {bytes:new Uint8Array(await object.arrayBuffer()),pages:[]};
+
     const bytes = new Uint8Array(info.size);
     const reader=object.body.getReader();
     let offset=0;

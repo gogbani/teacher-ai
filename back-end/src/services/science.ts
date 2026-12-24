@@ -6,8 +6,15 @@ export function digits(s: string) {
 
 export function arithmetic(s: string): number | null {
   if (s.length > 180) return null;
-  const expr = digits(s).replace(/\\(?:times|cdot)|×/g, '*').replace(/\\div|÷/g, '/')
+  let expr = digits(s).replace(/\\(?:times|cdot)|×/g, '*').replace(/\\div|÷/g, '/')
     .replace(/\\frac\{(-?\d+)\}\{(-?\d+)\}/g, '($1/$2)').replace(/\^\{(-?\d+)\}/g, '^($1)');
+  // Only normalize complete operators with balanced, bounded operands.
+  expr=expr.replace(/\\left|\\right/g,'').replace(/\\sqrt\[3\]|∛|cbrt/gi,'C')
+    .replace(/\\sqrt|√|sqrt/gi,'R');
+  for(let i=0;i<8 && expr.includes('{');i++){
+    expr=expr.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g,'(($1)/($2))')
+      .replace(/([RC^])\{([^{}]+)\}/g,'$1($2)');
+  }
   if (/\d\s+\d/.test(expr)) return null;
   const tokens = expr.match(/\d+(?:\.\d+)?|\.\d+|\S/g) ?? [];
   if (!tokens.length || tokens.length > 64) return null;
@@ -15,7 +22,12 @@ export function arithmetic(s: string): number | null {
   function parse(min = 0): number {
     const t = tokens[i++];
     let value: number;
-    if (t === '(') {
+    if (t==='R' || t==='C') {
+      if(tokens[i]!=='(' && !/^\d/.test(tokens[i] || '')) throw Error();
+      const inner=parse(4);
+      if(t==='R' && inner<0) throw Error();
+      value=t==='R' ? Math.sqrt(inner) : Math.cbrt(inner);
+    } else if (t === '(') {
       value = parse();
       if (tokens[i++] !== ')') throw Error();
     } else if (t === '-' || t === '+') value = (t === '-' ? -1 : 1) * parse(3);
@@ -47,18 +59,54 @@ const units = new Map<string, [string, number]>([
 ]);
 
 function atoms(side: string) {
-  const counts = new Map<string, number>();
-  for (const term of side.split('+')) {
-    const parts = /^(\d{0,3})((?:[A-Z][a-z]?\d{0,3})+)$/.exec(term);
-    if (!parts || Number(parts[1] || 1) <= 0) return null;
-    for (const [, symbol, count] of parts[2].matchAll(/([A-Z][a-z]?)(\d*)/g)) {
-      counts.set(symbol, (counts.get(symbol) ?? 0) + Number(parts[1] || 1) * Number(count || 1));
+  const totals=new Map<string,number>();
+  for(const term of side.split('+')){
+    const coeff=/^\d{1,3}/.exec(term)?.[0] || '';
+    const factor=Number(coeff || '1');
+    const stack=[new Map<string,number>()];
+    const add=(s:string,n:number)=>{const m=stack[stack.length-1];m.set(s,(m.get(s)??0)+n)};
+    let rest=term.slice(coeff.length);
+    if(!factor || !rest) return null;
+    while(rest){
+      if(rest.startsWith('(')){
+        if(stack.length>4)return null;
+        stack.push(new Map());rest=rest.slice(1);continue;
+      }
+      const token=/^([A-Z][a-z]?|\))(\d{0,3})/.exec(rest);
+      if(!token)return null;
+      const n=Number(token[2]||1);
+      if(!n)return null;
+      if(token[1]===')'){
+        if(stack.length<2)return null;
+        const group=stack.pop()!;
+        if(!group.size)return null;
+        for(const [k,v] of group)add(k,n*v);
+      } else add(token[1],n);
+      rest=rest.slice(token[0].length);
     }
+    if(stack.length!==1)return null;
+    for(const [key,v] of stack[0])totals.set(key,(totals.get(key)||0)+v*factor);
   }
-  return counts;
+  return totals;
 }
 
-export function formulaIssue(input: string): string | undefined {
+const arabicUnits:Record<string,string>={
+  'متر':'m','أمتار':'m','امتار':'m','م':'m','سم':'cm','سنتيمتر':'cm','ملم':'mm','مم':'mm',
+  'كم':'km','كيلومتر':'km','غرام':'g','غ':'g','غم':'g','كغ':'kg','كغم':'kg','كيلوغرام':'kg',
+  'ث':'s','ثانية':'s','ثوان':'s','دقيقة':'min','ساعة':'h','ساعات':'h','كم/ساعة':'km/h','م/ث':'m/s'
+};
+function numericSide(raw:string) {
+  const side=raw.trim();
+  const quantity=/^(-?\d+(?:\.\d+)?)\s*([a-z/\u0621-\u064a]+)$/.exec(side);
+  if(quantity){
+    const unit=units.get(arabicUnits[quantity[2]]||quantity[2]);
+    if(unit)return {dim:unit[0],n:Number(quantity[1])*unit[1]};
+  }
+  const n=arithmetic(side);
+  return n===null?null:{dim:'',n};
+}
+
+function checkExpression(input: string): string | undefined {
   if (input.length > 500) return;
   const s = digits(input.trim()).replace(/\$/g,'').replace(/\\(?:text|mathrm)\{([^{}]+)\}/g,'$1').replace(/\\,/g,' ');
   const reaction = s.normalize('NFKC').replace(/_\{?(\d+)\}?/g,'$1').replace(/\s/g,'').split(/→|->|\\(?:long)?rightarrow/);
@@ -66,15 +114,17 @@ export function formulaIssue(input: string): string | undefined {
     const a = atoms(reaction[0]), b = atoms(reaction[1]);
     if (a && b && (a.size !== b.size || [...a].some(([k,v]) => b.get(k) !== v))) return 'atom balance';
   }
+  const assignment=/^(.+?=.+?)\s*(?:⇒|=>|\\Rightarrow|\\implies|→)\s*([xysسص])\s*=\s*(-?\d+(?:\.\d+)?)\s*$/.exec(s);
+  if (assignment) {
+    const [,statement,variable,value]=assignment;
+    if(statement.includes(variable)){
+      const substituted=statement.replace(new RegExp('([0-9)])\\s*'+variable,'g'),'$1*'+variable).replaceAll(variable,'('+value+')');
+      if(checkExpression(substituted)) return 'algebra substitution';
+    }
+  }
   const sides = s.split('=');
   if (sides.length < 2) return;
-  const quantities = sides.map(side => {
-    const match = /^\s*(-?\d+(?:\.\d+)?)\s*([a-z/]+)\s*$/.exec(side);
-    const unit = match && units.get(match[2]);
-    if (unit && match) return { dim: unit[0], n: Number(match[1]) * unit[1] };
-    const n = arithmetic(side);
-    return n === null ? null : {dim: '', n};
-  });
+  const quantities = sides.map(numericSide);
   for (let i = 1; i < quantities.length; i++) {
     const a = quantities[i-1], b = quantities[i];
     if (!a || !b) continue;
@@ -85,4 +135,31 @@ export function formulaIssue(input: string): string | undefined {
     if (!Number.isFinite(a.n) || !Number.isFinite(b.n) ||
         Math.abs(a.n-b.n) > 1e-9 * Math.max(1,Math.abs(a.n),Math.abs(b.n))) return a.dim ? 'unit conversion' : 'arithmetic';
   }
+}
+
+export function formulaIssue(input:string):string|undefined {
+  for(const segment of digits(input.slice(0,8000)).split(/[\n؛;،؟!]/)){
+    if(!/[=→]|\\(?:long)?rightarrow|->/.test(segment))continue;
+    const clean=segment.trim().replace(/[.。]$/,'');
+    const issue=checkExpression(clean);
+    if(issue)return issue;
+    // Evaluate arithmetic embedded in prose only at whole-token boundaries.
+    const embedded=clean.replace(/^(?:[\p{L}\s:]+?)\s+(?=[√∛(\\\d+-])/u,'')
+      .replace(/\s+(?:إذن|لذلك|وهذا|وهنا|وبذلك|حسب|وهو|أي|كما|because|so)\s+.*$/i,'');
+    if(embedded!==clean){
+      const inner=checkExpression(embedded);
+      if(inner)return inner;
+    }
+    for(const m of clean.matchAll(/\$([^$=]+=[^$]+)\$/g)){
+      const err=checkExpression(m[1]); if(err)return err;
+    }
+  }
+}
+
+export function narrationIssue(formula:string,speech:string){
+  const rhs=digits(formula).split('=');
+  if(rhs.length!==2 || arithmetic(rhs[0])===null) return;
+  const n=arithmetic(rhs[1]);
+  const stated=/(?:الناتج|النتيجة|يساوي|تساوي|الحاصل|equals|result is|ergibt)\s*(?:هو|هي|يساوي|=|:)?\s*(-?\d+(?:\.\d+)?)(?![\d./])(?=\s*[.!،؟]?\s*$)/i.exec(digits(speech));
+  if(stated && n!==null && Math.abs(n-Number(stated[1]))>1e-8)return 'narration contradicts formula';
 }

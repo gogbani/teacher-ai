@@ -101,6 +101,7 @@
       if (res && res.ok && res.data && res.data.account) {
         accountState = res.data.account;
         applyAccountAccess();
+        resumeExercise();
         // Opening the chat page must not automatically open the book picker.
         return;
       }
@@ -241,7 +242,15 @@
   var backdrop = document.getElementById('backdrop');
   var boardMenuBtn = document.getElementById('sheetClose');
   var drawerOpener = null;
-  var sessionLoadRequest = 0;
+  var sessionLoadRequest = 0, conversationGeneration=0, lessonController=null;
+  var pendingChats=new Set();
+  function invalidateTurn(){
+    conversationGeneration++;
+    if(lessonController)lessonController.abort();
+    lessonController=null;
+    pendingChats.forEach(function(controller){controller.abort();});
+    pendingChats.clear();
+  }
   function openSide(event) {
     drawerOpener = event.currentTarget;
     var onBoard = drawerOpener === boardMenuBtn;
@@ -272,6 +281,7 @@
     if (e.key === 'Escape' && !side.hidden && app.classList.contains('is-board-drawer') && !sideSettingsView.open) { closeSide(); }
   });
   function leaveBoardForSessionChange() {
+    invalidateTurn();
     resetDrill();
     boardSessionToken++;
     resetBoardStartRequest();
@@ -390,6 +400,8 @@
     if (e.target && e.target.tagName === 'IMG') { scrollMsgs(); }
   }, true);
   window.addEventListener('resize', function () { scrollMsgs(); });
+  if(window.visualViewport)window.visualViewport.addEventListener('resize',function(){scrollMsgs();});
+  if(window.ResizeObserver)new ResizeObserver(function(){scrollMsgs();}).observe(msgsView);
   function addMsg(kind, text) {
     var div = document.createElement('div');
     div.className = 'msg ' + kind;
@@ -534,11 +546,40 @@
   // One active problem per lesson. The server chooses the source and grades
   // independently. The board's existing queue calls us only after narration.
   var drill = null, drillRequest = null, reviewQueue = [], reviewZone = '';
+  function drillKey() {
+    return typeof accountState!=='undefined' && accountState && accountState.id ? 'lysna:drill:v5:'+accountState.id : '';
+  }
+  function storeExercise(){
+    try{
+      var key=drillKey(); if(!key)return;
+      if(!drill){window.sessionStorage.removeItem(key);return;}
+      window.sessionStorage.setItem(key,JSON.stringify({saved:Date.now(),drill:drill,queue:reviewQueue,
+        lesson:sessionState.lessonIndex,topic:sessionState.lessonTopic,sessionId:sessionState.sessionId,
+        subject:sessionState.subject,path:sessionState.subjectPath}));
+    }catch(e){}
+  }
+  function resumeExercise(){
+    try{
+      if(!drillKey() || sessionState.sessionId || sessionState.lessonIndex || drill || sessionLoadRequest) return;
+      var saved=JSON.parse(window.sessionStorage.getItem(drillKey()) || 'null');
+      if(!saved || !saved.path || !saved.lesson || !saved.drill || !saved.drill.problem.exerciseId ||
+          Date.now()-saved.saved>=86400000 || !Array.isArray(saved.queue))return;
+      if(saved.drill.zone!==JSON.stringify([saved.sessionId,saved.path,saved.lesson]))return;
+      sessionState.sessionId=saved.sessionId;sessionState.subjectPath=saved.path;
+      sessionState.lessonIndex=saved.lesson;sessionState.lessonTopic=saved.topic;sessionState.subject=saved.subject;
+      drill=saved.drill;reviewQueue=saved.queue;reviewZone=drillZone();tutorMode=2;
+      if(sel)sel.querySelectorAll('.lang-option').forEach(function(opt,i){
+        opt.classList.toggle('is-active',Number(opt.getAttribute('data-mode') || i)===2);
+      });
+      showChat();showLessonZoneChip();addMsg('tutor',drill.problem.problem);
+    }catch(e){}
+  }
   function resetDrill() {
     if (drillRequest) drillRequest.abort();
     drillRequest = drill = null;
     reviewQueue=[];
     reviewZone='';
+    storeExercise();
   }
   function drillZone() {
     return JSON.stringify([sessionState.sessionId,sessionState.subjectPath,sessionState.lessonIndex]);
@@ -553,12 +594,12 @@
     function respond(lines, source) {
       var label = source.lessonPageName;
       return {ok:true,data:{ok:true,title:label,reply:lines.join('\n'),steps:lines,
-        source:{subjectPath:payload.subjectPath,matchedLessons:[source]},
+        source:{subjectPath:payload.subjectPath,pdfUrl:source.pdfUrl,matchedLessons:[source]},
         blocks:lines.map(function(line,i){return {type:'text',text:line,speech:line,column:1,order:i+1};})}};
     }
-    if (drill && /^(?:تلميح|لمحلي|ساعدني|hint|tipp)[.!؟]?$/i.test(text)) {
+    if (drill && /^(?:تلميح|انطيني تلميح|أعطني تلميح|لمحلي|ساعدني|hint|tipp)[.!؟]?$/i.test(text)) {
       var hint = [drill.problem.hint,drill.problem.secondHint][drill.hints];
-      if (hint) drill.hints++;
+      if (hint) {drill.hints++;storeExercise();}
       return respond([hint || narrationCopy('جرّب أول خطوة حتى أصحّحها لك.','Try the first step for feedback.','Versuche den ersten Schritt.')],drill.source);
     }
     var current = next || review ? null : drill;
@@ -571,6 +612,7 @@
         action:current?'check':'generate',count:1,lessonIndex:current?current.lesson:(queuedLesson || payload.lessonIndex),
         cumulative:review,focus:review||next?'':text};
       if (current) {
+        data.exerciseId=current.problem.exerciseId;
         data.question = current.problem.problem;
         data.studentAnswer = text;
         data.studentSteps = text.split(/\n+/).map(function(s){return s.trim();}).filter(Boolean);
@@ -579,6 +621,7 @@
       }
       var response = await window.LysnaApi.practice(data,controller.signal);
       if (zone!==drillZone() || controller.signal.aborted || drillRequest!==controller) return {stale:true};
+      if(response && response.status===409){drill=null;storeExercise();}
       if (!response || !response.ok || !response.data || !response.data.ok) return response;
       var result = response.data;
       if (!current) {
@@ -586,12 +629,13 @@
         else reviewQueue = review && Array.isArray(result.reviewQueue) ? result.reviewQueue.slice(0,4) : [];
         reviewZone=zone;
         drill = {zone:zone,lesson:result.lessonIndex,source:result.source,problem:result.problems[0],hints:0};
+        storeExercise();
         return respond([drill.problem.problem,narrationCopy(
           'أرسل الحل، واكتب كل خطوة بسطر. للتلميح اكتب «تلميح» ولتغيير السؤال اكتب «التالي».',
           'Send your solution, one step per line. Type “hint” or “next”.',
           'Schreibe jeden Schritt in eine Zeile. Sende „Tipp“ oder „weiter“.')],drill.source);
       }
-      drill = null;
+      drill = null;storeExercise();
       var lines = [String(result.score)+'/100 · '+result.feedback];
       result.steps.forEach(function(s,i) {
         lines.push((i+1)+'. '+s.feedback+(s.status!=='correct' && s.fix?' — '+s.fix:''));
@@ -630,6 +674,13 @@
     }
     var onBoard = Boolean(opts.onBoard);
     var boardToken = boardSessionToken;
+    var generation=conversationGeneration;
+    var chatController=null;
+    if(!onBoard && !opts.signal){
+      chatController=new AbortController();
+      pendingChats.add(chatController);
+      opts.signal=chatController.signal;
+    }
     var profile = getSignupProfile();
     var payload = {
       sessionId: sessionState.sessionId || undefined,
@@ -657,6 +708,7 @@
     if (!window.LysnaApi || !window.LysnaApi.sendChat) {
       if (typing) { typing.remove(); }
       if (!onBoard) { addMsg('tutor', T('chat.reply1')); }
+      if(chatController) pendingChats.delete(chatController);
       if (opts.onComplete) { opts.onComplete(false); }
       return;
     }
@@ -681,7 +733,7 @@
       pendingReply = replyText;
       function flush() {
         liveFrame = null;
-        if (opts.signal && opts.signal.aborted) return;
+        if (generation!==conversationGeneration || (opts.signal && opts.signal.aborted)) return;
         var clean = sanitizeTutorText(pendingReply) || '';
         if (!liveMsg && !clean && !immediate) return;
         ensureLiveBubble();
@@ -700,7 +752,7 @@
       }
       return window.LysnaApi.sendChat(payload, opts.signal, {
         onMeta: function (meta) {
-          if (meta && meta.sessionId) sessionState.sessionId = meta.sessionId;
+          if (generation===conversationGeneration && !(opts.signal && opts.signal.aborted) && meta && meta.sessionId) sessionState.sessionId = meta.sessionId;
         },
         onReply: function (ev) {
           if (onBoard && (boardToken !== boardSessionToken || (opts.signal && opts.signal.aborted))) return;
@@ -709,6 +761,8 @@
       });
     }).then(function (res) {
       cancelLiveFrame();
+      if(chatController)pendingChats.delete(chatController);
+      if(generation!==conversationGeneration){if(typing)typing.remove();if(liveMsg)liveMsg.remove();return;}
       if (typing) { typing.remove(); typing = null; }
       if (res && res.stale) { if (opts.onComplete) opts.onComplete(false); return; }
       /* An abandoned board response must not update the newly selected session. */
@@ -763,6 +817,8 @@
       showToast(errMsg);
     }).catch(function () {
       cancelLiveFrame();
+      if(chatController)pendingChats.delete(chatController);
+      if(generation!==conversationGeneration){if(typing)typing.remove();if(liveMsg)liveMsg.remove();return;}
       if (typing) { typing.remove(); }
       if (onBoard && (boardToken !== boardSessionToken || (opts.signal && opts.signal.aborted))) { return; }
       if (opts.onComplete) { opts.onComplete(false); }
@@ -2821,6 +2877,7 @@
             renderBooks();
             if (window.LysnaApi && window.LysnaApi.getSubjectDetail) {
               window.LysnaApi.getSubjectDetail(subj.subjectPath).then(function (res) {
+                if(bookState.selectedSubjectObj!==subj || books.hidden)return;
                 if (res && res.ok && res.data && res.data.ok) {
                   bookState.subjectDetail = res.data;
                   renderBooks();
@@ -2912,11 +2969,12 @@
           pg.className = 'book-lesson-pg';
           pg.textContent = T('chat.booksPage') + (les.sourcePdfPage || les.index);
           var nm = document.createElement('span');
-          nm.textContent = les.lessonPageName;
+          nm.textContent = (les.part && /الجزء/.test(les.part)?(/الثاني/.test(les.part)?'٢ · ':'١ · '):'')+les.lessonPageName;
           item.appendChild(pg);
           item.appendChild(nm);
           item.addEventListener('click', function () {
             bookState.selectedLessonIndex = les.index;
+            if(les.pdfUrl && pdfLink)pdfLink.href=les.pdfUrl+(les.sourcePdfPage?'#page='+les.sourcePdfPage:'');
             tInput.value = les.lessonPageName;
             list.querySelectorAll('.book-lesson-item').forEach(function (el) { el.classList.remove('is-selected'); });
             item.classList.add('is-selected');
@@ -2965,6 +3023,8 @@
       showToast(T('chat.pickLessonRequired'));
       return;
     }
+    invalidateTurn();
+    sessionLoadRequest++;
     resetDrill();
     if (selSubj.subjectPath !== sessionState.subjectPath || chosenLessonIdx !== sessionState.lessonIndex) sessionState.sessionId=null;
     var topicName = (typed || '').trim() || sessionState.lessonTopic || selSubj.subject;
@@ -2999,13 +3059,16 @@
     }
 
     var liveMsg = null;
+    var lessonToken=conversationGeneration;
+    var activeLesson=lessonController=new AbortController();
     function paintLessonReply(replyText) {
       if (onBoard) return;
       if (!liveMsg) {
         if (typing) { typing.remove(); typing = null; }
         liveMsg = addMsg('tutor', '');
       }
-      liveMsg.textContent = sanitizeTutorText(replyText) || '';
+      var clean=sanitizeTutorText(replyText) || '';
+      if(liveMsg.textContent!==clean){liveMsg.textContent=clean;scrollMsgs();}
     }
 
     window.LysnaApi.startLesson({
@@ -3020,15 +3083,18 @@
       email: profile.email || undefined,
       level: profile.level || undefined,
       grade: profile.grade || undefined
-    }, undefined, {
+    }, activeLesson.signal, {
       onMeta: function (meta) {
+        if(lessonToken!==conversationGeneration || activeLesson.signal.aborted)return;
         if (meta && meta.sessionId) sessionState.sessionId = meta.sessionId;
       },
       onReply: function (ev) {
-        if (ev && typeof ev.text === 'string') paintLessonReply(ev.text);
+        if (lessonToken===conversationGeneration && ev && typeof ev.text === 'string') paintLessonReply(ev.text);
       }
     }).then(function (res) {
       if (typing) { typing.remove(); typing = null; }
+      if(lessonToken!==conversationGeneration || activeLesson.signal.aborted){if(liveMsg)liveMsg.remove();return;}
+      lessonController=null;
       if (res && res.ok && res.data && res.data.ok) {
         if (res.data.sessionId) { sessionState.sessionId = res.data.sessionId; }
         var sheetData = buildSheetDataFromResponse(topicName, res.data);
@@ -3039,7 +3105,7 @@
         }
         var finalReply = res.data.reply || T('chat.lessonReply').replace('{topic}', topicName);
         if (liveMsg) {
-          liveMsg.textContent = sanitizeTutorText(finalReply) || '';
+          paintLessonReply(finalReply);
           var source = sheetData.source && sheetData.source.matchedLessons && sheetData.source.matchedLessons[0];
           if (source) {
             var tag = document.createElement('small');

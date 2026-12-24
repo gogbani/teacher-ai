@@ -81,6 +81,18 @@ CREATE TABLE IF NOT EXISTS lesson_progress (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS issued_exercises (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL,
+  subject_path TEXT NOT NULL,
+  lesson_index INTEGER NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  source_revision TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS issued_lookup ON issued_exercises(student_id,subject_path,lesson_index,created_at);
+CREATE INDEX IF NOT EXISTS issued_expiry ON issued_exercises(created_at);
 CREATE TABLE IF NOT EXISTS practice_attempts (
   id TEXT PRIMARY KEY,
   session_id TEXT,
@@ -440,6 +452,10 @@ export async function listSessions(
   return res.results || [];
 }
 
+export function getSessionHeader(db:D1Database,id:string) {
+  return db.prepare('SELECT * FROM sessions WHERE id=?').bind(id).first<SessionRecord>();
+}
+
 export async function getSessionWithMessages(
   db: D1Database,
   sessionId: string,
@@ -498,7 +514,7 @@ export async function getRecentMessages(
 ): Promise<MessageRecord[]> {
   const res = await db
     .prepare(
-      'SELECT * FROM (SELECT * FROM messages WHERE session_id = ? ORDER BY created_at DESC LIMIT ?) ORDER BY created_at ASC',
+      'SELECT * FROM (SELECT id, session_id, role, substr(content,1,600) AS content, created_at, rowid AS seq FROM messages WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at ASC, seq ASC',
     )
     .bind(sessionId, limit)
     .all<MessageRecord>();
@@ -632,6 +648,7 @@ export async function verifyDbBinding(db: D1Database): Promise<{
     'messages',
     'lesson_progress',
     'practice_attempts',
+    'issued_exercises',
     'ai_usage_logs',
     'ai_response_cache',
     'auth_throttle',

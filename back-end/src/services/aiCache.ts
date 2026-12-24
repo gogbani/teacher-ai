@@ -16,7 +16,7 @@ import type { callGemini, AiCompletionResult } from './gemini';
 import { qualityInstruction, validate, verifiedCompletion, type QualityPolicy } from './quality';
 
 /** Bump when the prompt/response shape changes so old entries stop matching. */
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v5';
 const KV_TTL_SECONDS = 60 * 60 * 24 * 30;
 /** Tiny prompts are cheap; caching them adds noise. */
 const MIN_CACHEABLE_CHARS = 200;

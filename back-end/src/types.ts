@@ -113,6 +113,9 @@ export interface PromptFilesIndex {
 }
 
 export interface LessonCatalogItem {
+  pdfKey?: string;
+  sourceMarkdown?: string;
+  part?: string;
   chapter?: string;
   index: number;
   lessonPageName: string;
@@ -154,6 +157,7 @@ export interface SubjectPromptPack {
 }
 
 export interface MatchedLessonSource {
+  pdfUrl?: string;
   index: number;
   lessonPageName: string;
   sourcePdfPage?: number;

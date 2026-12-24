@@ -1,16 +1,16 @@
 // Task complexity and demonstrated proficiency are separate signals.
 export function understand(raw: string, mode: string, attachment = false) {
   const q = raw.normalize('NFKC').replace(/[\u064B-\u065Fـ]/g, '').toLowerCase();
-  const confused = /ما\s*(?:ا?فتهمت|فهمت|واضح)|مو واضح|م[او]?فتهم|وضحلي|عيد الشرح|confused|don't understand|nicht verstanden/.test(q);
+  const confused = /ما\s*(?:دا|جاي)?\s*(?:ا?ستوعب|[اأ]فهم|افتهم)|(?:ممكن\s*)?(?:تعيد|تشرح)(?:ها|لي)?\s*(?:بطريقه|بطريقة|بشكل|مر[ةه])|ضعت|تلخبطت|مفتهمت|ما\s*(?:ا?فتهمت|فهمت|واضح)|مو واضح|م[او]?فتهم|وضحلي|عيد الشرح|confused|don't understand|nicht verstanden/.test(q);
   const proof = /برهن|[اأ]ثبت|اشتق|تكامل|استنتج|prove|deriv|integral|beweis/.test(q);
-  const calculation = /احسب|حل(?:\s|ها|لي|$)|وازن|معادل|مس[أا]ل|سرع[ةه]|قو[ةه]|تفاعل|calculate|solve|berechne|[0-9٠-٩]\s*[-+÷×*/=^]|[=∫√]/.test(q);
+  const calculation = /[اأ]وجد|[اإ]حسب|(?:^|\s)بسط(?:\s|$)|حلل(?:\s|$)|فك[كّ]|الجذر (?:التربيعي|التكعيبي)|احسب|حل(?:\s|ها|لي|$)|وازن|معادل|مس[أا]ل|سرع[ةه]|قو[ةه]|تفاعل|calculate|solve|berechne|[0-9٠-٩]\s*[-+÷×*/=^]|[=∫√]/.test(q);
   const visual = /مخطط|رسم|صور[ةه]|شكل|خريط|خلي[ةه]|أحياء|تجرب|بياني|متجه|مركب|graph|diagram|draw|zeichn/.test(q);
   const intent = /صحح|راجع حلي|خط[اأ]|correct my|grade my/.test(q) ? 'correction'
-    : proof ? 'proof' : calculation ? 'calculation' : confused ? 'clarification'
+    : /تلميح|لمحلي|لمح لي|hint|tipp/.test(q) ? 'hint' : proof ? 'proof' : calculation ? 'calculation' : confused ? 'clarification'
     : /قارن|الفرق|compare|unterschied/.test(q) ? 'comparison'
     : /اختبر|امتحان|تمرين|quiz|practice/.test(q) || mode === 'practice' ? 'practice'
     : /عرف|تعريف|شنو|ما هو|what is|define/.test(q) ? 'definition'
-    : /كمل|[أا]كمل|continue|weiter/.test(q) ? 'continuation' : 'explanation';
+    : /زين وبعد|وشنو بعد|بعدين شنو|كمل|[أا]كمل|continue|weiter/.test(q) ? 'continuation' : 'explanation';
   const difficult = attachment || proof || calculation || intent === 'correction' || ['exam','homework'].includes(mode);
   return { intent, confused, visual, difficult, level: difficult ? 'multi-step' : intent === 'definition' ? 'basic' : 'standard' };
 }
@@ -75,6 +75,15 @@ export function teachingPlan(plan: ReturnType<typeof planFor>, task: ReturnType<
   return [
     'Teacher guidance derived from individually graded attempts. Never disclose internal scores or infer ability from spelling.',
     JSON.stringify({intent: task.intent, taskLevel: task.level, difficulty: plan.difficulty, recentMistakes: plan.mistakes}),
+    task.intent==='hint' ? 'Offer ONE small clue from the lesson. Do not solve the task, disclose the answer or repeat a previous hint.' : '',
+    ...plan.mistakes.slice(0,2).map(kind=>({
+      arithmetic:'Check the first arithmetic slip with a shorter numerical example.',
+      unit:'Ask the student to name the required dimension and convert units before substituting.',
+      concept:'Check the definition with a contrasting example and ask for the reason.',
+      method:'Ask which rule applies and why before giving a worked step.',
+      notation:'Contrast the two symbols the learner may have confused.',
+      incomplete:'Resume the first missing step and ask the learner to complete it.'
+    } as Record<string,string>)[kind] || ''),
     task.confused || plan.difficulty === 'guided' ? 'Re-teach the first missed prerequisite using a different book example. Check one small step before moving on.'
       : plan.ready ? 'Skip repetition. Ask for application or justification within this lesson.'
       : 'Start with a brief diagnostic check and a worked example from the lesson when applicable.',

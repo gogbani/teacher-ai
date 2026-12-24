@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 
 const bundle = await build({stdin:{contents:[
   "export {default as app} from './src/index.ts'",
-  ...['pdfPages','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize']
+  ...['pdfPages','editions','quality','science','learning','hybrid','db','curriculum','lessonSources','gemini','sessionAuth','aiCache','vectorize']
     .map(service=>"export * from './src/services/"+service+".ts'")
 ].join('\n'),resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
 const api = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
@@ -128,7 +128,12 @@ test('real Worker routes, in-memory SQLite and simulated R2, KV and Gemini strea
   results.push(answer(generation),answer({valid:true}));
   const generated=await (await post('practice',{action:'generate',count:1})).json();
   assert.equal(generated.ok,true);assert.equal(generated.problems[0].answer,undefined);
-  const check={action:'check',question:'2+2',studentAnswer:'5',expectedAnswer:'CLIENT_KEY'};
+  const check={action:'check',exerciseId:generated.problems[0].exerciseId,question:'2+2',studentAnswer:'5',expectedAnswer:'CLIENT_KEY'};
+  assert.ok(check.exerciseId);
+  assert.equal((await post('practice',{...check,exerciseId:undefined})).status,409);
+  assert.equal((await post('practice',{...check,exerciseId:'stale'})).status,409);
+  assert.equal((await post('practice',{...check,question:'2+7'})).status,409);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM practice_attempts').get().n,0);
   results.push(answer(grade),answer({valid:true}));
   const graded=await (await post('practice',check)).json();
   assert.equal(graded.isCorrect,false);assert.equal(graded.learning.mastery,20);
@@ -200,4 +205,99 @@ test('large tagged textbooks read selected page resources without loading all do
   assert.deepEqual(result.getPages().map(p=>p.getWidth()),[452,450]);
   assert.ok(result.getPages().every(page=>page.node.Contents() && page.node.Resources()));
   assert.ok(part.bytes.length<input.length);
+});
+
+test('printed ministry contents replace the unrelated science files and recover three PDF-only books',async()=>{
+  for(const book of api.editions) {
+    const env={LESSONS_BUCKET:{get:async()=>{throw Error('old material must not be used')}}};
+    const bundle=await api.loadSubjectBundle(env,{subjectPath:'test/manual/'+book.pdf,r2Key:'folder/book/',pdfFiles:[book.pdf],
+      markdownFiles:['science.md'],csvFiles:['plants.csv']});
+    const items=bundle.pack.lessonCatalog;
+    assert.equal(items.length,book.titles.length);
+    assert.deepEqual(items.map(x=>x.sourcePdfPage),book.starts);
+    assert.ok(items.every(x=>x.sourcePages.length>0 && x.pdfKey.endsWith(book.pdf)));
+    assert.ok(items.every(x=>!x.lessonPageName.includes('النبات')));
+  }
+  assert.equal(api.editions[0].starts[api.editions[0].titles.indexOf('مساحة المثلث')],170);
+  assert.ok(api.retiredSource('كتب الخامس الابتدائي/الرياضيات/subjects_old.csv'));
+  assert.equal(api.retiredSource('كتب الخامس الابتدائي/الرياضيات/lysna-v5-198.csv'),false);
+});
+test('two volumes with the same page and heading never share evidence and keep original IDs',async()=>{
+  const files={};
+  for(const i of [1,2]){
+    files['book'+i+'.md']='### عنوان مشترك\nهذه معلومات تخص الجزء رقم '+i+' فقط';
+    files['subjects_book'+i+'.csv']='رقم,الصفحة,الموضوع,الصورة\n1,5,عنوان مشترك,\n2,6,درس مختلف '+i+',';
+  }
+  const env={LESSONS_BUCKET:{get:async k=>({text:async()=>files[k.split('/').pop()]})}};
+  const b=await api.loadSubjectBundle(env,{subjectPath:'test/books/multi',r2Key:'books/a/',markdownFiles:['book1.md','book2.md'],
+    csvFiles:['subjects_book1.csv','subjects_book2.csv'],pdfFiles:['book1.pdf','book2.pdf']});
+  assert.deepEqual(b.pack.lessonCatalog.map(l=>l.index),[1,2,4,3]);
+  const l=b.pack.lessonCatalog[2], view=api.forLesson(b,l);
+  const ev=api.buildRerankedEvidence({query:l.lessonPageName,lessonIndex:l.index,bundle:view});
+  assert.equal(view.pdfKey,'books/a/book2.pdf');
+  assert.ok(ev.some(e=>e.text.includes('رقم 2')));
+  assert.ok(!ev.some(e=>e.text.includes('رقم 1')));
+  assert.equal((await api.lessonSources(env,view,l,ev,false,String,'الصفحة ٩')).available,false);
+});
+test('biology keeps scan image numbering separate from the 136-page reader',async()=>{
+  const env={LESSONS_BUCKET:{get:async k=>({text:async()=>k.endsWith('.csv')?'رقم,الصفحة,الموضوع,الصورة\n1,7,المقدمة,imgs/start.jpg\n2,25,الهيكل الطرفي,':'---\nsource_pdf: كتاب الاحياء المنقح 2025.pdf\n---'})}};
+  const b=await api.loadSubjectBundle(env,{subjectPath:'test/grade/biology',r2Key:'g/s/',markdownFiles:['bio.md'],csvFiles:['bio.csv'],pdfFiles:['كتاب الاحياء المنقح 2025.pdf',api.bioReader]});
+  const [a,c]=b.pack.lessonCatalog;
+  assert.equal(a.imagePage,7);
+  assert.equal(c.sourcePdfPage,23);
+  assert.equal(api.forLesson(b,c).pdfKey,'g/s/'+api.bioReader);
+});
+for(const [expr,reason] of [
+ ['الناتج هو ٢+٢=٥','arithmetic'],['√٩=٤','arithmetic'],['\\sqrt{\\frac{1}{4}}=0.5',undefined],
+ ['\\sqrt[3]{27}=4','arithmetic'],['2x+3=9 ⇒ x=4','algebra substitution'],['٢س+٣=٩ ⇒ س=٣',undefined],
+ ['١ متر = ٢٠ سم','unit conversion'],['١ كم = ١٠٠٠ متر',undefined],
+ ['Ca(OH)2 + HCl → CaCl2 + H2O','atom balance'],['Ca(OH)2 + 2HCl → CaCl2 + 2H2O',undefined]
+])test('verified classroom math '+expr,()=>assert.equal(api.formulaIssue(expr),reason));
+test('board prose, tables, narration and actual submitted steps are validated',()=>{
+  for(const block of [{type:'text',text:'٢+٢=٥'},{type:'formula',formula:'2+2=4',speech:'الناتج خمسة يساوي 5'},
+    {type:'diagram',diagram:{kind:'timeline'}},{type:'table',table:{headers:['x'],rows:[['1+1=5']]}}])
+    assert.ok(api.validate(JSON.stringify({...valid,blocks:[{isFinal:true,speech:'نحسب',...block}]}),policy));
+  const g={...grade,isCorrect:true,score:100,errorType:'none',steps:[{status:'correct',feedback:'جيد'}]};
+  assert.ok(api.validate(JSON.stringify(g),{...policy,kind:'check',submitted:['2+2=5']}));
+});
+test('reject a numeric or spelled-out answer hidden in a hint',()=>{
+  for(const hint of ['الجواب ٤','الناتج أربعة','4']){
+    assert.ok(api.validate(JSON.stringify({sourceQuote:quote,problems:[{problem:'٢+٢',answer:'4',hint,secondHint:'استعمل أصابعك'}]}),{...policy,kind:'generate',count:1}));
+  }
+});
+test('Iraqi clarification, hints and multi-step operations',()=>{
+  for(const q of ['ما دا أفهم','ما استوعبت','ممكن تعيدها بطريقة ثانية؟'])assert.ok(api.understand(q,'quick').confused);
+  assert.equal(api.understand('انطيني تلميح','quick').intent,'hint');
+  for(const q of ['أوجد قيمة س','بسّط المقدار'])assert.equal(api.understand(q,'quick').intent,'calculation');
+});
+test('Arabic, history and English all require actual supporting passages',()=>{
+  for(const q of ['نص من كتاب البلاغة','درس التاريخ عن العراق','An English paragraph on reading']){
+    assert.ok(api.validate(JSON.stringify(valid),{...policy,passages:[q]}));
+    assert.equal(api.validate(JSON.stringify({...valid,sourceQuote:q}),{...policy,passages:[q]}),undefined);
+  }
+});
+
+test('a request for one page excludes evidence from neighbouring pages and chapter labels',async()=>{
+  const b={entry:{r2Key:'grade/book/'}},l={index:5,lessonPageName:'المطالعة',sourcePages:[4,5,6]};
+  const e=[{kind:'lesson',page:4,text:'شاهد من الصفحة الرابعة'},{kind:'chapter',page:5,text:'مجرد عنوان'}];
+  const run=q=>api.lessonSources({PDF_INLINE_MODE:'off'},b,l,e,false,String,q);
+  assert.equal((await run('الصفحة ٥')).available,false);
+  e.push({kind:'lesson',page:5,text:'شاهد من الصفحة الخامسة'});
+  const part=await run('ص. ٥');
+  assert.deepEqual(part.passages,['شاهد من الصفحة الخامسة']);
+  assert.deepEqual(part.matched.sourcePages,[5]);
+  assert.equal((await run('صفحة ٧')).available,false);
+  assert.equal((await run('ناقص ٩')).available,true);
+});
+
+test('a shared heading opens the selected volume throughout the prompt',async()=>{
+  const l={index:2,part:'two',sourceMarkdown:'two.md',pdfKey:'a/b/two.pdf'};
+  const scoped=api.forLesson({entry:{pdfFiles:['one.pdf','two.pdf'],csvFiles:['subjects_one.csv','subjects_two.csv']},
+    pack:{systemPrompt:'guide\nالملفات: one.md',lessonCatalog:[{part:'one'},l],sourceDependencies:{books:[{pdfSource:'one.pdf'},{pdfSource:'two.pdf'}]}},
+    markdownChunks:[{file:'one.md'},{file:'two.md'}]},l);
+  assert.deepEqual(scoped.entry.pdfFiles,['two.pdf']);
+  assert.deepEqual(scoped.entry.csvFiles,['subjects_two.csv']);
+  assert.deepEqual(scoped.pack.lessonCatalog,[l]);
+  assert.ok(!scoped.pack.systemPrompt.includes('one.md'));
+  assert.equal(scoped.pack.sourceDependencies.books[0].pdfSource,'two.pdf');
 });

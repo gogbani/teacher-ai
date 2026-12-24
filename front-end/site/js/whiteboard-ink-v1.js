@@ -181,22 +181,26 @@
         H2O: [['H',102,145],['O',180,85],['H',258,145]],
         CO2: [['O',82,110],['C',180,110],['O',278,110]],
         H2: [['H',120,110],['H',240,110]],
-        O2: [['O',120,110],['O',240,110]]
+        O2: [['O',120,110],['O',240,110]],
+        N2: [['N',120,110],['N',240,110]],
+        HCl: [['H',120,110],['Cl',240,110]],
+        NH3: [['N',180,100],['H',91,140],['H',180,28],['H',269,140]],
+        CH4: [['C',180,104],['H',85,104],['H',180,28],['H',275,104],['H',180,174]]
       };
       if (!Object.prototype.hasOwnProperty.call(molecules,formula)) return diagramFallback(figure,labels);
       var atoms = molecules[formula];
-      svg = canvas(360,215,figure);
+      svg = canvas(360,formula==='CH4'?247:215,figure);
       atoms.forEach(function(a,i) {
         if (i>0) {
-          var prev=atoms[i-1], theta=Math.atan2(a[2]-prev[2],a[1]-prev[1]);
+          var prev=atoms[formula==='CH4'||formula==='NH3'?0:i-1], theta=Math.atan2(a[2]-prev[2],a[1]-prev[1]);
           var dx=24*Math.cos(theta),dy=24*Math.sin(theta);
-          (formula==='O2'||formula==='CO2' ? [-4,4] : [0]).forEach(function(offset) {
+          (formula==='N2' ? [-7,0,7] : formula==='O2'||formula==='CO2' ? [-4,4] : [0]).forEach(function(offset) {
             path(svg,'M'+(prev[1]+dx)+' '+(prev[2]+dy+offset)+' L'+(a[1]-dx)+' '+(a[2]-dy+offset),'blue',1.3);
           });
         }
         label(svg,a[1],a[2]+8,a[0],a[0]==='O'?'plum':'',26);
       });
-      label(svg,180,201,formula,'blue',15);
+      label(svg,180,formula==='CH4'?232:201,formula,'blue',15);
     } else if (kind === 'cuboid') {
       if (values.length!==3 || !values.every(function(n){return Number.isFinite(n)&&n>0&&n<1e9;})) return diagramFallback(figure,labels);
       // Oblique projection of eight vertices with hidden edges distinguished.

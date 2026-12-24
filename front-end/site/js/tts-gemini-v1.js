@@ -7,10 +7,11 @@
   var current = null, queued = null;
   function requestAudio(body) {
     var controller = new AbortController();
+    var timeout=global.setTimeout && global.setTimeout(function(){controller.abort();},13000);
     var audio = fetch('/api/tts', {
       method:'POST',signal:controller.signal,headers:{'content-type':'application/json'},
       credentials:'same-origin',body:body
-    }).then(function(res){return res.ok ? res.blob() : null;}).catch(function(){return null;});
+    }).then(function(res){return res.ok ? res.blob() : null;}).catch(function(){return null;}).finally(function(){if(timeout)global.clearTimeout(timeout);});
     return {body:body,controller:controller,audio:audio};
   }
   function discardQueued() {

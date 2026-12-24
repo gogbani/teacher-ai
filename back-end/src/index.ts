@@ -34,7 +34,7 @@ import {
   getCurriculumTree,
   getPromptFilesIndex,
   imageR2KeyForLesson,
-  loadSubjectBundle,
+  loadSubjectBundle, forLesson,
   r2KeyBelongsToLock,
   resolveSubjectEntry,
 } from './services/curriculum';
@@ -46,7 +46,7 @@ import {
   deleteSessionById,
   ensureSchema,
   ensureSession,
-  getRecentMessages,
+  getRecentMessages, getSessionHeader,
   getSessionWithMessages,
   getStudentByEmail,
   getStudentProgressSummary,
@@ -318,7 +318,7 @@ app.get('/api/health', async (c) => {
 
   return c.json({
     ok: dbOk && binding.ok && r2Ok,
-    tutorVersion: 'verified-lesson-v4',
+    tutorVersion: 'verified-lesson-v5',
     service: 'ai-teacher-backend',
     environment: c.env.ENVIRONMENT || 'production',
     database: {
@@ -436,6 +436,12 @@ async function edgeTtsFallback(
   }
 }
 
+app.use('/api/tts', async (c,next) => {
+  const start=Date.now();
+  await next();
+  console.log(JSON.stringify({event:'tts_timing',ms:Date.now()-start,status:c.res.status,
+    provider:c.res.headers.get('x-tts-cache')==='hit' ? 'cache' : c.res.headers.get('x-tts-provider') || (c.res.ok ? 'gemini' : 'unavailable')}));
+});
 app.post('/api/tts', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const text = String(body.text || '')
@@ -875,6 +881,7 @@ app.delete('/api/account', async (c) => {
       .run();
     await c.env.DB.prepare('DELETE FROM sessions WHERE student_id = ?').bind(student.id).run();
     await c.env.DB.prepare('DELETE FROM lesson_progress WHERE student_id = ?').bind(student.id).run();
+    await c.env.DB.prepare('DELETE FROM issued_exercises WHERE student_id = ?').bind(student.id).run();
     await c.env.DB.prepare('DELETE FROM practice_attempts WHERE student_id = ?').bind(student.id).run();
     await c.env.DB.prepare('DELETE FROM students WHERE id = ?').bind(student.id).run();
   }
@@ -987,6 +994,8 @@ app.get('/api/curriculum/subject', async (c) => {
     const fullImgKey = imageR2KeyForLesson(bundle.entry, item.imagePath);
     return {
       index: item.index,
+      pdfUrl:item.pdfKey ? buildPdfApiUrl(item.pdfKey) : undefined,
+      part:item.part,
       lessonPageName: item.lessonPageName.normalize('NFKC'),
       sourcePdfPage: item.sourcePdfPage,
       sourcePages: item.sourcePages,
@@ -1316,7 +1325,7 @@ async function executeTutorTurn(
      foreign or stale id is dropped, so the turn starts a fresh session
      instead of reading/writing someone else's history. */
   const hintedSession = sessionIdHint
-    ? (await getSessionWithMessages(c.env.DB, sessionIdHint)).session
+    ? await getSessionHeader(c.env.DB, sessionIdHint)
     : null;
   const existingSession =
     hintedSession && student?.id && hintedSession.student_id === student.id
@@ -1367,7 +1376,7 @@ async function executeTutorTurn(
     return {status:404,payload};
   }
 
-  const bundle = entry
+  let bundle = entry
     ? await loadSubjectBundle(c.env, entry, {
         sessionId: sessionIdHint,
         grade: effectiveGrade,
@@ -1384,9 +1393,10 @@ async function executeTutorTurn(
     if (sse) await sse('error',payload);
     return {status:400,payload};
   }
+  bundle=forLesson(bundle,chosen);
   topic = chosen.lessonPageName.normalize('NFKC');
   const plan = await learningPlan(c.env.DB,student.id,entry.subjectPath,chosen.index,catalog.map(l=>l.index));
-  const estimatedBudget = outputBudget + 3500 + (task.difficult || task.visual ? 3000 : 0);
+  const estimatedBudget = outputBudget + 6500;
   /* Per-account AI quota (requests/minute, requests/day, tokens/day). */
   const quota = await reserveAiQuota(c.env.DB, account.id, {
     ip: clientIp(c),
@@ -1406,7 +1416,7 @@ async function executeTutorTurn(
   let vectorChunks: Awaited<ReturnType<typeof queryCurriculumVectors>> = [];
   /* Dialect + spelling tolerant query is used for retrieval only; the
      pupil's original wording is what gets shown to the model as their words. */
-  const earlyHistory = existingSession && sessionIdHint ? await getRecentMessages(c.env.DB, existingSession.id, 8) : [];
+  const earlyHistory = existingSession && sessionIdHint ? await getRecentMessages(c.env.DB, existingSession.id, 30) : [];
   const shortQuestion = rawMessage.normalize('NFKC').trim();
   const contextual = task.confused || task.intent === "continuation" || shortQuestion.length <= 100 && /^(?:ليش|لماذا|شلون|كيف|زين|يعني|كمل|اكمل|أكمل|ما فهمت|مفهمت|ما افتهمت|وضح|عيد|اشرحها|وهذا|وهذه|why|how|continue|explain again)(?:\s|[؟?!.،]|$)/iu.test(shortQuestion);
   const previousQuestion = contextual ? earlyHistory.filter(m => m.role === 'user').slice(-1)[0]?.content.slice(0, 350) || '' : '';
@@ -1414,7 +1424,8 @@ async function executeTutorTurn(
   const retrievalQuery = queryUnderstanding.expanded || `${topic} ${rawMessage}`.trim();
   try {
     if (sse) await sse('status', { phase: 'vectorize_query' });
-    vectorChunks = await queryCurriculumVectors(c.env, {
+    // A semantic hit is only usable inside a lesson with real passages.
+    if (bundle.markdownChunks.some(c=>!c.chapter)) vectorChunks = await queryCurriculumVectors(c.env, {
       query: retrievalQuery,
       subjectPath: entry?.subjectPath || subjectPath || null,
       stage: effectiveStage || null,
@@ -1444,7 +1455,8 @@ async function executeTutorTurn(
   });
   mark('rerank');
 
-  const sources = await lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64);
+  const sources = await lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64,rawMessage);
+  mark('source_pages');
   const { documentDataUrl, extraImages, passages, page } = sources;
 
   console.log(
@@ -1485,7 +1497,7 @@ async function executeTutorTurn(
     });
   }
 
-  const history = sessionIdHint ? earlyHistory : await getRecentMessages(c.env.DB, session.id, 8);
+  const history = earlyHistory;
   const progressRows = student?.id
     ? await getStudentProgressSummary(c.env.DB, student.id, 8)
     : [];
@@ -1570,7 +1582,7 @@ async function executeTutorTurn(
     lessonIndex: typeof lessonIndex === 'number' && lessonIndex > 0 ? lessonIndex : undefined,
     lessonTopic: topic || undefined,
     hasPdfDocument: Boolean(documentDataUrl),
-    evidence,
+    evidence:sources.evidence,
     queryCanonical: queryUnderstanding.canonical,
   });
 
@@ -1596,8 +1608,8 @@ async function executeTutorTurn(
   let completion;
   try {
     if (sse) await sse('status', { phase: 'generating' });
-    const review = task.difficult || task.visual || !!documentDataUrl || !!extraImages.length ||
-      /رياضيات|فيزياء|كيمياء|علوم|أحياء|احياء|math|science|physics|chemistry|biology/i.test(entry.subject || '');
+    // Validate meaning against the actual source even on short humanities questions.
+    const review = true;
     completion = await callGeminiCached(
       c.env,
       {
@@ -1620,6 +1632,10 @@ async function executeTutorTurn(
         accountId: account.id,
       },
     );
+    stages.model_ms=completion.latencyMs;
+    stages.generation_ms=completion.cached ? 0 : completion.generationMs ?? 0;
+    stages.review_ms=completion.cached ? 0 : completion.reviewMs ?? 0;
+    stages.cached=completion.cached ? 1 : 0;
     stages.repaired = completion.repaired ? 1 : 0;
     stages.review = review ? 1 : 0;
   } catch (err) {
@@ -1817,13 +1833,13 @@ async function handlePractice(
   const fail = (status:number, error:string) => ({status,payload:{ok:false,error}});
   const invalid = () => fail(400, lang==='ar'?'اختر درساً صالحاً من كتابك.':'Select a valid lesson in your book.');
   const session = typeof body.sessionId==='string' && body.sessionId
-    ? (await getSessionWithMessages(c.env.DB,body.sessionId)).session : null;
+    ? await getSessionHeader(c.env.DB,body.sessionId) : null;
   const owned = session?.student_id===student.id ? session : null;
   const subjectPath = typeof body.subjectPath==='string' && body.subjectPath ? body.subjectPath : owned?.subject_path || '';
   if (!subjectPath || !canReadSubjectPath(subjectPath,{allowed:true,stage:account.locked_stage,className:account.locked_class})) return invalid();
   const entry = await resolveSubjectEntry(c.env,{subjectPath,stage:account.locked_stage,className:account.locked_class});
   if (!entry || entry.subjectPath!==subjectPath) return invalid();
-  const bundle=await loadSubjectBundle(c.env,entry,{loadMarkdown:true,resolvePdf:true});
+  let bundle=await loadSubjectBundle(c.env,entry,{loadMarkdown:true,resolvePdf:true});
   const catalog=bundle.pack.lessonCatalog || [];
   const indices=catalog.map(l=>l.index);
   const requested = Number(body.lessonIndex ?? (owned?.subject_path===subjectPath ? owned.lesson_index : 0));
@@ -1834,6 +1850,7 @@ async function handlePractice(
     ? [...new Set([...current.review,...current.history,base.index])].slice(0,5) : [];
   const chosen = catalog.find(l=>l.index===reviewQueue[0]) ?? base;
   const plan = chosen===base ? current : await learningPlan(c.env.DB,student.id,subjectPath,chosen.index,indices);
+  bundle=forLesson(bundle,chosen);
   const topic=chosen.lessonPageName;
   const sessionId=owned?.subject_path===subjectPath && owned.lesson_index===chosen.index ? owned.id : null;
   const question = typeof body.question==='string' ? body.question.trim() : '';
@@ -1843,29 +1860,39 @@ async function handlePractice(
     studentAnswer.length>8000 || studentSteps.length>20 || studentSteps.join('').length>8000)) {
     return fail(400,lang==='ar'?'أرسل السؤال ومحاولتك بما لا يزيد عن 20 خطوة.':'Send the question and up to 20 solution steps.');
   }
+  const versionKeys=[bundle.pdfKey,imageR2KeyForLesson(entry,chosen.imagePath)].filter((key):key is string=>!!key);
+  const editionTag=await Promise.all(versionKeys.map(async key=>[key,(await c.env.LESSONS_BUCKET.head?.(key))?.etag]));
+  const revision=await sha256Hex(JSON.stringify([chosen.lessonPageName,bundle.pdfKey,chosen.sourcePages,bundle.markdownText,bundle.csvText,editionTag]));
+  const questionId=typeof body.exerciseId==='string' ? body.exerciseId : '';
+  const issued=action==='check' ? await c.env.DB.prepare(`SELECT id,answer,source_revision FROM issued_exercises
+    WHERE student_id=? AND subject_path=? AND lesson_index=? AND question=? AND id=?
+    AND created_at>? LIMIT 1`).bind(student.id,subjectPath,chosen.index,question,
+      questionId,new Date(Date.now()-86400000).toISOString()).first<{id:string;answer:string;source_revision:string}>() : null;
+  if(action==='check' && (!issued || issued.source_revision!==revision))
+    return fail(409,lang==='ar'?'تغيّر مصدر السؤال أو انتهت مدته. اكتب «التالي» لتمرين جديد دون احتساب درجة.':'Exercise expired or changed. Request a new one.');
   const task = understand(action==='check' ? question : topic,'practice');
   const outputBudget=action==='check' ? Math.min(6500,2400+studentSteps.length*200) : 1500+count*700;
   const estimated=outputBudget+4500;
   const quota=await reserveAiQuota(c.env.DB,account.id,{ip:clientIp(c),estimatedTokens:estimated});
   if (!quota.allowed) return {status:429,payload:{ok:false,quota:true,retryAfterSeconds:quota.retryAfterSeconds,error:'AI quota reached.'}};
-  const query=expandStudentQuery([topic,question].join(' ')).expanded || topic;
-  const vectors = await queryCurriculumVectors(c.env,{query,subjectPath,stage:account.locked_stage,className:account.locked_class,
+  const focus = typeof body.focus==='string' ? body.focus.trim().slice(0,300) : '';
+  const query=expandStudentQuery([topic,question,focus].join(' ')).expanded || topic;
+  const vectors = !bundle.markdownChunks.some(c=>!c.chapter) ? [] : await queryCurriculumVectors(c.env,{query,subjectPath,stage:account.locked_stage,className:account.locked_class,
     subject:entry.subject,lessonTitle:topic,topK:6}).catch(()=>[]);
   const evidence=buildRerankedEvidence({query,bundle,lessonIndex:chosen.index,vectorChunks:vectors.filter(v=>v.score>=VECTORIZE_MIN_SCORE)});
-  const sources=await lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64);
+  const sources=await lessonSources(c.env,bundle,chosen,evidence,task.visual,bytesToBase64,action==='check'?question:focus);
   const unavailable = lang==='ar'?'لم أجد دليلاً كافياً في الدرس لإعداد هذا التمرين أو تصحيحه.':'Insufficient lesson evidence for this exercise.';
   if (!sources.available) {
     await reconcileAiTokens(c.env.DB,account.id,estimated,0);
     return fail(422,unavailable);
   }
   const prompt=buildPracticePrompt({
-    lang,topic,count,bundle,retrieved:null,action,question,studentAnswer,studentSteps,
+    lang,topic,count,bundle,retrieved:null,action,question,studentAnswer,studentSteps,expectedAnswer:issued?.answer,
     pupil:{level:account.level || 'school',stage:account.locked_stage,className:account.locked_class,preferredLang:lang}
   });
   const prior = action==='generate' ? (await c.env.DB.prepare(
     'SELECT question FROM practice_attempts WHERE student_id=? AND subject_path=? AND lesson_index=? ORDER BY created_at DESC LIMIT 5'
   ).bind(student.id,subjectPath,chosen.index).all<{question:string}>()).results.map(r=>r.question.slice(0,300)) : [];
-  const focus = typeof body.focus==='string' ? body.focus.trim().slice(0,300) : '';
   let completion;
   try {
     completion=await callGeminiCached(c.env,{
@@ -1878,7 +1905,7 @@ async function handlePractice(
       extraImages:sources.extraImages,documentDataUrl:sources.documentDataUrl
     },{
       endpoint:'/api/practice',sessionId,subjectPath,accountId:account.id,
-      quality:{kind:action,review:true,sourceNote:topic+' '+sources.attachmentNote,passages:sources.passages,page:sources.page,count,steps:studentSteps.length}
+      quality:{kind:action,review:true,sourceNote:topic+' '+sources.attachmentNote,passages:sources.passages,page:sources.page,count,steps:studentSteps.length,submitted:action==='check' ? (studentSteps.length ? studentSteps : [studentAnswer]) : undefined,referenceAnswer:issued?.answer}
     });
   } catch (err) {
     await reconcileAiTokens(c.env.DB,account.id,estimated,err instanceof QualityError ? err.tokens : 0);
@@ -1902,9 +1929,14 @@ async function handlePractice(
   } else {
     // The key stays server-side. Each submitted solution is independently
     // assessed against newly retrieved curriculum evidence.
-    result={title:topic,reviewQueue:reviewQueue.slice(1),problems:(raw.problems as Record<string,string>[]).map(v=>({
-      problem:v.problem,hint:v.hint,secondHint:v.secondHint,lessonRef:topic
-    }))};
+    const problems=[];
+    for (const v of raw.problems as Record<string,string>[]) {
+      const exerciseId=crypto.randomUUID();
+      await c.env.DB.prepare('INSERT INTO issued_exercises (id,student_id,subject_path,lesson_index,question,answer,source_revision,created_at) VALUES(?,?,?,?,?,?,?,?)')
+        .bind(exerciseId,student.id,subjectPath,chosen.index,v.problem.trim(),v.answer,revision,new Date().toISOString()).run();
+      problems.push({exerciseId,problem:v.problem,hint:v.hint,secondHint:v.secondHint,lessonRef:topic});
+    }
+    result={title:topic,reviewQueue:reviewQueue.slice(1),problems};
   }
   await logAiUsage(c.env.DB,{sessionId,endpoint:'/api/practice',subjectPath,model:completion.model,
     promptTokens:completion.promptTokens,completionTokens:completion.completionTokens,latencyMs:completion.latencyMs,status:'ok'});
@@ -2033,6 +2065,7 @@ async function runRetention(env: Env): Promise<{ r2Deleted: number; cacheRows: n
 export default {
   fetch: app.fetch,
   scheduled: async (_event: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    ctx.waitUntil(env.DB.prepare('DELETE FROM issued_exercises WHERE created_at < ?').bind(new Date(Date.now()-86400000).toISOString()).run());
     ctx.waitUntil(
       runRetention(env).then((r) =>
         console.log(JSON.stringify({ event: 'retention_done', ...r })),

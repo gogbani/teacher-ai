@@ -9,6 +9,7 @@
  * must match the Vectorize index dimensions. Never use English-only models
  * (e.g. bge-base-en-v1.5) for Arabic curriculum.
  */
+import { retiredSource } from './editions';
 import type { Env } from '../types';
 import { lockForR2GradeFolder, normalizeText, r2GradeFolderForLock } from '../utils/arabic';
 import {
@@ -29,7 +30,7 @@ const CHUNK_OVERLAP = 120;
 const UPSERT_BATCH = 40;
 const ARABIC_RE = /[\u0600-\u06FF]/;
 /** D1 rows stay small: snapshots above this are not stored for rollback. */
-const SNAPSHOT_MAX_CHARS = 60_000;
+const MAX_SNAPSHOT_BYTES = 1_750_000;
 
 async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -234,7 +235,7 @@ async function listLessonTextKeys(
     });
     for (const obj of listed.objects) {
       const k = obj.key;
-      if ((k.endsWith('.md') || k.endsWith('.csv')) && !k.includes('/imgs/')) {
+      if ((k.endsWith('.md') || k.endsWith('.csv')) && !k.includes('/imgs/') && !retiredSource(k)) {
         keys.push(k);
       }
     }
@@ -327,6 +328,8 @@ export async function indexCurriculumFromR2(
       const pieces = indexedPieces(body);
       if (!pieces.length) continue;
 
+      const snapshot=JSON.stringify({texts:pieces});
+      if(new TextEncoder().encode(snapshot).length + pieces.length*68 > MAX_SNAPSHOT_BYTES) throw Error('Split oversized source before replacing its restorable version');
       const fileIds: string[] = [];
       for (let i = 0; i < pieces.length; i += 8) {
         const slice = pieces.slice(i, i + 8);
@@ -374,16 +377,17 @@ export async function indexCurriculumFromR2(
         }
       }
       if (env.DB && fileIds.length) {
-        const snapshot = JSON.stringify({ texts: pieces });
+
         await saveIndexedFile(env.DB, {
           r2Key: key,
           contentHash,
           vectorIds: fileIds,
           chunks: fileIds.length,
-          snapshotJson: snapshot.length <= SNAPSHOT_MAX_CHARS ? snapshot : null,
+          snapshotJson: snapshot,
         });
       }
     } catch (err) {
+      batch=[];
       errors.push(`${key}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -414,7 +418,7 @@ export async function rollbackIndexedFile(
 ): Promise<{ ok: boolean; restored?: number; error?: string }> {
   if (!env.DB) return { ok: false, error: 'DB binding missing.' };
   const parsed = parseLessonKey(r2Key);
-  if (!parsed) return { ok: false, error: 'Not a curriculum source key.' };
+  if (!parsed || retiredSource(r2Key)) return { ok: false, error: 'Not a curriculum source key.' };
   const hist = await latestIndexHistory(env.DB, r2Key);
   if (!hist) return { ok: false, error: 'No previous version stored for this file.' };
   if (!hist.snapshot_json) return { ok: false, error: 'Previous version has no restorable snapshot.' };
@@ -453,7 +457,8 @@ export async function rollbackIndexedFile(
       });
     }
   }
-  await env.VECTORIZE.upsert(batch);
+  for(let i=0;i<batch.length;i+=UPSERT_BATCH) await env.VECTORIZE.upsert(batch.slice(i,i+UPSERT_BATCH));
+  vectorQueryCache.clear();
 
   const current = await getIndexState(env.DB, r2Key);
   if (current) {
@@ -518,7 +523,7 @@ export async function queryCurriculumVectors(
      No lock → no curriculum search at all. */
   if (!gradeFolder) return [];
 
-  /* Only `grade` and `source` are indexed on the live `lessons` Vectorize index. */
+  // Only grade is indexed for filtering. Match book, lesson and source locally.
   const result = await env.VECTORIZE.query(values, {
     topK: Math.max(topK, 12),
     returnMetadata: 'all',
@@ -551,6 +556,7 @@ export async function queryCurriculumVectors(
   for (const m of finalMatches) {
     const meta = (m.metadata || {}) as Partial<CurriculumChunkMeta>;
     const source = String(meta.source || meta.filePath || '');
+    if(retiredSource(source) || source.endsWith('.csv'))continue;
     const grade = String(meta.grade || '');
     const subject = String(meta.subject || '');
     if (wantedSubject && subject && normalizeText(subject) !== wantedSubject) {

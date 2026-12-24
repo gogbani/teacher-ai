@@ -12,6 +12,7 @@
  * lesson locked for this chat, and drops failed-OCR placeholder chunks.
  * Every evidence item keeps its source file, lesson title and page number.
  */
+import type { LessonCatalogItem } from '../types';
 import type { LoadedSubjectBundle } from './curriculum';
 import type { RetrievedVectorChunk } from './vectorize';
 import { isOcrPlaceholderText } from './vectorize';
@@ -104,15 +105,21 @@ function maxOf(values: number[]): number {
 
 // A page must come from a unique catalogue mapping. A similarity score
 // only ranks text, it cannot establish provenance.
+const lookupCache = new WeakMap<object,Map<string,LessonCatalogItem|null>>();
 function matchCatalog(bundle: LoadedSubjectBundle | null, title: string) {
   const catalog = bundle?.pack.lessonCatalog || [];
   const hint = normalizeText(title);
   if (!hint) return;
+  const key=bundle?.pack.lessonCatalog;
+  let cache=key && lookupCache.get(key);
+  if(!cache && key){cache=new Map();lookupCache.set(key,cache);}
+  if(cache?.has(hint)) return cache.get(hint) || undefined;
   const exact = catalog.filter(item=> normalizeText(item.lessonPageName)===hint);
-  if (exact.length===1) return exact[0];
+  if (exact.length===1) { cache?.set(hint,exact[0]); return exact[0]; }
   const page = /^(?:درس )?(?:صفحه|صفحة|pdf|page)\s*(\d+)$/.exec(hint);
   const hits = catalog.filter(item=>page ? item.sourcePages?.includes(Number(page[1])) || item.sourcePdfPage===Number(page[1])
     : normalizeText(item.lessonPageName.split('/').pop() || '')===hint);
+  cache?.set(hint,hits.length===1?hits[0]:null);
   if (hits.length===1) return hits[0];
 }
 
@@ -148,6 +155,7 @@ export function buildRerankedEvidence(options: {
     selected?.chapter, selected?.lessonPageName.split('|')[0].trim(), selected?.lessonPageName.split(':')[0].trim()
   ].filter((s):s is string=>!!s).map(normalizeText));
   for (const [i,chunk] of (bundle?.markdownChunks || []).entries()) {
+    if(selected?.sourceMarkdown && chunk.file!==selected.sourceMarkdown) continue;
     const hit = chunk.page && selected ? (allowedPages.has(chunk.page) ? selected : undefined) :
       chunk.chapter && selected ? (chapterNames.has(normalizeText(chunk.title)) ||
         chapterNames.has(normalizeText(chunk.title.replace(/^الفصل\s+[^:]+:\s*/,''))) ? selected : undefined) :
@@ -169,7 +177,7 @@ export function buildRerankedEvidence(options: {
       lessonTitle:selected.lessonPageName,page:pageOf(selected),imagePath:selected.imagePath,semantic:0,keyword:0});
   }
   for (const chunk of (vectorChunks || []).slice(0,20)) {
-    if (!bundle || chunk.subjectPath!==bundle.entry.subjectPath || /\.csv$/i.test(chunk.filePath) ||
+    if (!bundle || (selected?.sourceMarkdown && !chunk.filePath.endsWith('/'+selected.sourceMarkdown)) || chunk.subjectPath!==bundle.entry.subjectPath || /\.csv$/i.test(chunk.filePath) ||
         !chunk.filePath.startsWith(source.replace(/\/+$/,'')+'/') || !substantive(chunk.text)) continue;
     const body=lockedBodies.find(b=>b.text.includes(chunk.text.trim().replace(/\r\n/g,'\n').normalize('NFKC')));
     if (selected && !body) continue;
